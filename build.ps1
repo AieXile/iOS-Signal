@@ -17,9 +17,10 @@ foreach($lib in 'api','service','interface'){
     $archive=[IO.Compression.ZipFile]::OpenRead($file)
     try{[IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("classes.jar"),"$pwd/$dest/classes.jar",$true)}finally{$archive.Dispose()}
 }
-New-Item -ItemType Directory -Force compiled,dex | Out-Null
-javac -encoding UTF-8 --release 17 -cp "build/api/classes.jar;build/service/classes.jar;build/interface/classes.jar;$android" -d compiled Main.java Panel.java KeyMark.java
-jar cf code.jar -C compiled .
+$classes="build/classes-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Force $classes,dex | Out-Null
+javac -encoding UTF-8 --release 17 -cp "build/api/classes.jar;build/service/classes.jar;build/interface/classes.jar;$android" -d $classes Main.java Panel.java KeyMark.java
+jar cf code.jar -C $classes .
 d8.bat --min-api 36 --lib $android --classpath build/api/classes.jar --output dex code.jar build/service/classes.jar build/interface/classes.jar
 aapt2 compile --dir res -o resources.zip
 aapt2 link -I "$android" --manifest AndroidManifest.xml -o shell.apk resources.zip

@@ -8,7 +8,7 @@
 
 ## 安装
 
-从 [v2.5 发布页](../../releases/tag/v2.5) 下载 APK，在支持 libxposed API 102 的 LSPosed 中启用，仅勾选系统界面，重新加载 SystemUI。打开助手即可调整开关。预览中的信号造型参考配套主题，APK 不含 KSU 主题。
+从 [v2.5 发布页](https://github.com/AieXile/PUI-Signal/releases/tag/v2.5) 下载 APK，在支持 libxposed API 102 的 LSPosed 中启用，仅勾选系统界面，重新加载 SystemUI。打开助手即可调整开关。预览中的信号造型参考配套主题，APK 不含 KSU 主题。
 
 ## 构建
 
@@ -17,3 +17,5 @@ Windows 下使用 PowerShell 7.4+、JDK 21、Android SDK Platform 37.0 和 Build
 默认生成未签名的 aligned.apk。将环境变量 PUI_KEYSTORE 指向自己的密钥库再构建，按提示输入密码，生成 build/PUI-Signal-2.5.apk。覆盖安装需要相同签名。
 
 发布 APK 的 SHA-256 为 7468c400163e2f00424231264e16f542b72aebc1933915d3bbf9595fbe5611fc。
+
+发布页保留了经过实机验证的签名 APK。该包包含旧构建遗留的未使用类 Main$1。仓库脚本每次在独立目录编译，重新构建的 DEX 会少这个类。
