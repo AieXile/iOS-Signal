@@ -1,0 +1,11 @@
+/build/
+/compiled/
+/dex/
+*.apk
+*.zip
+*.jar
+*.p12
+*.jks
+*.keystore
+*.local
+.env*

@@ -1,0 +1,4 @@
+<resources>
+ <string name="title">PUI 信号助手</string>
+ <string name="about">隐藏双卡网络制式文字，将 VPN 钥匙合并到 Wi-Fi。仅作用于 PLZ110 的系统界面。</string>
+</resources>
