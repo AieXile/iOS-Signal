@@ -1,11 +1,13 @@
 package cn.aiexile.iossignal;
 
+import android.annotation.SuppressLint;
 import android.content.*;
 import android.net.*;
 import android.os.*;
 import java.util.*;
 
 /** One observer per SystemUI process. Network callbacks run on a private handler. */
+@SuppressLint("MissingPermission") // Connectivity calls use the host SystemUI process and permissions.
 final class NetworkWatch {
     interface Listener { void changed(boolean wifi,boolean cell,boolean vpn); }
     private final Handler main;

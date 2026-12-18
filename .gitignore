@@ -1,9 +1,14 @@
 /build/
+/app/build/
+/.gradle/
+/.idea/
+/local.properties
 /compiled/
 /dex/
 *.apk
 *.zip
 *.jar
+!/gradle/wrapper/gradle-wrapper.jar
 *.p12
 *.jks
 *.keystore

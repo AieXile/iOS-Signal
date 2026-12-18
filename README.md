@@ -28,3 +28,15 @@
 打开应用时会自动检查 GitHub 上的最新正式版。检查成功后，6 小时内不会再次自动检查。随时可以在「关于项目」中点「检测更新」。发现新版本后，按提示下载 APK，覆盖安装并重启系统界面。
 
 如果图标显示异常，进入「关于项目」→「收集适配信息」→「立即收集」，查看框架连接、作用域和功能匹配情况。诊断报告仅保存在本机，不会自动上传。
+
+## 本地开发
+
+用 Android Studio 打开项目，或在已配置 JDK 17（或更新版本）、Android SDK 37.0 和 Build Tools 37.0.0 的终端中运行以下命令。
+
+```powershell
+.\gradlew.bat :app:assembleDebug :app:check
+```
+
+macOS 和 Linux 使用 `./gradlew :app:assembleDebug :app:check`。调试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`，正式构建使用 `:app:assembleRelease`，生成的 APK 可用发布密钥签名。
+
+资源校验可选用 `-PsystemUiApk=<路径>` 检查 ColorOS SystemUI 中的资源名，或用 `-PstyleReferenceApk=<路径>` 对比原版覆盖层 APK。

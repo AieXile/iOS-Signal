@@ -56,7 +56,7 @@ public final class Main extends XposedModule {
             while(!queue.isEmpty()&&--budget>0&&out.length()<4200){
                 View v=queue.remove();
                 String type=v.getClass().getName(),id="";
-                if(v.getId()>0)try{id=v.getResources().getResourceEntryName(v.getId());}catch(Exception ignored){}
+                if(v.getId()!=View.NO_ID)try{id=v.getResources().getResourceEntryName(v.getId());}catch(Exception ignored){}
                 String token=(id+" "+type.substring(type.lastIndexOf('.')+1)).toLowerCase(Locale.ROOT);
                 if(token.contains("notificationrow")||token.contains("notificationstack")||token.contains("remoteviews"))continue;
                 if((token.contains("wifi")||token.contains("mobile")||token.contains("signal")||

@@ -258,7 +258,7 @@ abstract class Screen extends Activity {
     }
     int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     GradientDrawable round(int c,int r){GradientDrawable b=new GradientDrawable();b.setCornerRadius(dp(r));b.setColor(c);return b;}
-    LinearLayout stack(boolean row){LinearLayout l=new LinearLayout(this);l.setOrientation(row?0:1);return l;}
+    LinearLayout stack(boolean row){LinearLayout l=new LinearLayout(this);l.setOrientation(row?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);return l;}
     TextView label(String s,float size,int c,boolean bold){
         TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(c);
         if(bold)t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
@@ -287,7 +287,8 @@ abstract class Screen extends Activity {
         body.setPadding(0,0,0,dp(22));
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
-        getWindow().getInsetsController().setSystemBarsAppearance(night?0:8,8);
+        int lightBars=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS;
+        getWindow().getInsetsController().setSystemBarsAppearance(night?0:lightBars,lightBars);
     }
     void tool(String name,int icon,Runnable action){
         View v=new View(this){
