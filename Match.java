@@ -5,12 +5,13 @@ import java.lang.reflect.Modifier;
 
 /** Structural checks only. Do not initialize ROM classes during discovery. */
 final class Match {
-    static final int TEXT=1, LARGE=2, ARROWS=4, VPN=8, ALL=15;
+    static final int TEXT=1, LARGE=2, ARROWS=4, VPN=8, BATTERY=16, ALL=TEXT|LARGE|ARROWS|VPN|BATTERY;
+    static final int COUNT=Integer.bitCount(ALL);
     static String status(int mask){
-        return mask==0?"未匹配到兼容接口":"系统界面已响应 · 接口匹配 "+Integer.bitCount(mask)+"/4";
+        return mask==0?"未匹配到兼容接口":"系统界面已响应 · 接口匹配 "+Integer.bitCount(mask)+"/"+COUNT;
     }
-    static int features(boolean text,boolean rat,boolean mobile,boolean arrows,boolean wifi,boolean vpn){
-        return (text?TEXT:0) | (text&&rat&&mobile?LARGE:0) | (arrows?ARROWS:0) | (wifi&&vpn?VPN:0);
+    static int features(boolean text,boolean rat,boolean mobile,boolean arrows,boolean wifi,boolean vpn,boolean battery){
+        return (text?TEXT:0) | (text&&rat&&mobile?LARGE:0) | (arrows?ARROWS:0) | (wifi&&vpn?VPN:0) | (battery?BATTERY:0);
     }
     static Class<?> owner(ClassLoader loader,String path)throws ClassNotFoundException{
         // ColorOS places some Oplus classes in the platform SystemUI namespace.

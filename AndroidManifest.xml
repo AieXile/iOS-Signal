@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.aiexile.iossignal" android:versionCode="30" android:versionName="2.9">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.aiexile.iossignal" android:versionCode="36" android:versionName="3.5">
   <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="37"/>
   <queries><package android:name="com.android.systemui"/></queries>
   <application android:label="@string/title" android:icon="@mipmap/launcher" android:roundIcon="@mipmap/launcher" android:description="@string/about" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:extractNativeLibs="false">

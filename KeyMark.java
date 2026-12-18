@@ -10,6 +10,25 @@ final class KeyMark {
             small.setTypeface(Typeface.create(Typeface.DEFAULT,650,false));
             small.setStrokeCap(Paint.Cap.ROUND);
         }
+        void drawFitted(Canvas c,String label,float start,float width,float centerY,float d,int color){
+            if(label.length()<2)return;
+            float em=13.1f*d;
+            main.setTextSize(em);
+            main.getTextBounds("5G",0,2,bounds);
+            float w=main.measureText(label,0,2);
+            if(label.length()==3){
+                small.setTextSize(.72f*em);small.setTextScaleX(.90f);
+                w+=.034f*em+(label.charAt(2)=='A'?small.measureText("A"):.60f*bounds.height());
+            }
+            float left=start+4.1f*d;
+            float sx=Math.min(1f,(width-4.5f*d)/w);
+            if(!(sx>0))return;
+            int save=c.save();
+            try{
+                c.scale(sx,(sx+1f)*.5f,left,centerY);
+                draw(c,label,left,centerY,em,color);
+            }finally{c.restoreToCount(save);}
+        }
         // Main cap height is the reference for both suffixes. The A shares
         // the baseline and the plus is optically centered just below mid-cap.
         void draw(Canvas c,String label,float left,float centerY,float em,int color){

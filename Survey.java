@@ -60,7 +60,8 @@ final class Survey {
             Resources r=ctx.getPackageManager().getResourcesForApplication(Protocol.SYSTEM);
             for(String id:new String[]{"wifi_signal","wifi_combo","wifi_group","wifi_inout","wifi_in","wifi_out",
                     "mobile_signal","mobile_group","mobile_type","mobile_in","mobile_out","mobile_inout","inout_container",
-                    "compose_view","status_bar_dot","statusIcons","system_icons","status_bar","mobile_combo"}){
+                    "compose_view","status_bar_dot","statusIcons","system_icons","status_bar","mobile_combo",
+                    "battery_icon_view","battery_charge_icon"}){
                 int value=r.getIdentifier(id,"id",Protocol.SYSTEM);
                 log.append(id).append(value==0?"  未找到":"  0x"+Integer.toHexString(value)).append('\n');
             }
@@ -115,7 +116,10 @@ final class Survey {
         int rank(String name){
             if(name.contains("$")||!name.contains("systemui"))return 9;
             String k=name.substring(name.lastIndexOf('/')+1);
-            if(k.equals("StatusBarIconView;")||k.equals("StatIconView;")||k.equals("SecurityControllerImpl;")
+            if(k.equals("OplusSeedlingCardController;")||k.equals("HiddenIconDispatcher;")
+                ||k.equals("ILocationCalculatorKt;")||k.equals("ViewState;"))return 0;
+            if(k.equals("StatBatteryMeterView;")||k.equals("HorizontalBatteryContentDrawable;")||k.equals("ChargeIcon;")||k.equals("BatteryViewBinder;")
+                ||k.equals("StatusBarIconView;")||k.equals("StatIconView;")||k.equals("SecurityControllerImpl;")
                 ||k.equals("ModernStatusBarView;")||k.equals("OplusModernStatusBarWifiView;")
                 ||k.equals("OplusStackedMobileIconLayoutStrategyKt;")||k.equals("OplusStackedMobileIconViewModelImpl;")
                 ||k.equals("OplusSingleBindableStatusBarComposeIconView;")||k.equals("OplusNetworkTypeTextModel;"))return 0;
@@ -143,11 +147,14 @@ final class Survey {
                 StringBuilder line=candidates.get(h(m));
                 if(line==null||line.length()>3200)continue;
                 String name=str(u(m+4));
-                if(name.contains("$")||name.startsWith("<"))continue;
+                if((name.contains("$")&&!name.equals("bind$updateChargingView"))||name.startsWith("<"))continue;
                 String k=name.toLowerCase(Locale.ROOT);
                 if(!(k.contains("networktype")||k.contains("activity")||k.contains("vpn")||k.contains("tint")
+                    ||k.equals("calculateicontranslations")||k.equals("gethiddenareas")||k.equals("getlastshouldscale")
+                    ||k.equals("computeseedlinghiddenlocation")||k.equals("getxtranslation")
                     ||k.contains("signalicon")||k.contains("visible")||k.contains("iconres")||k.contains("arrow")
                     ||k.contains("inout")||k.contains("onmeasure")||k.contains("ondark")||k.contains("transx")
+                    ||k.contains("batterycharge")||k.equals("bind$updatechargingview")||k.equals("drawcontent")||k.equals("setbatteryicon")||k.equals("geticonid")
                     ||k.equals("firecallbacks")||k.equals("ondraw")||k.equals("dispatchdraw")||k.equals("getslot")
                     ||k.equals("setdecorcolor")||k.equals("onlayout")||k.equals("getname")||k.equals("getslotname")))continue;
                 int proto=protos+12*h(m+2),params=u(proto+8);

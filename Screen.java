@@ -153,7 +153,8 @@ abstract class Screen extends Activity {
             String scope=s.getScope().contains(Protocol.SYSTEM)?"已勾选":"未勾选";
             SharedPreferences p=s.getRemotePreferences("icons");
             return "系统界面  "+scope+"\n小字隐藏="+p.getBoolean("hide",true)+"  制式大字="+p.getBoolean("large",true)
-                +"\n箭头隐藏="+p.getBoolean("arrows",true)+"  VPN 合并="+p.getBoolean("merge",true);
+                +"\n箭头隐藏="+p.getBoolean("arrows",true)+"  VPN 合并="+p.getBoolean("merge",true)
+                +"\n充电图标="+(p.getBoolean("inside",false)?"内置":"外置");
         }catch(Throwable e){return "读取失败 · "+e.getClass().getSimpleName();}
     }
     void confirm(String title,String message,String button,Runnable run){

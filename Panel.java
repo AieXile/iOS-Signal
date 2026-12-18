@@ -10,7 +10,7 @@ import android.widget.*;
 import io.github.libxposed.service.*;
 
 public final class Panel extends Screen {
-    Switch hide,merge,arrows,large;
+    Switch hide,merge,arrows,large,inside;
     TextView status;
     Preview preview;
     boolean loading;
@@ -18,7 +18,8 @@ public final class Panel extends Screen {
     private void bind(Switch control,int feature,String key,boolean scoped){
         boolean available=matched<0||(matched&feature)!=0;
         control.setEnabled(scoped&&available);
-        control.setChecked(available&&(prefs==null||prefs.getBoolean(key,true)));
+        boolean initial=feature!=Match.BATTERY;
+        control.setChecked(available&&(prefs==null?initial:prefs.getBoolean(key,initial)));
         control.setAlpha(available?1f:.4f);
         control.setStateDescription(available?null:"当前系统接口未匹配");
     }
@@ -49,11 +50,12 @@ public final class Panel extends Screen {
             bind(large,Match.LARGE,"large",scoped);
             bind(arrows,Match.ARROWS,"arrows",scoped);
             bind(merge,Match.VPN,"merge",scoped);
+            bind(inside,Match.BATTERY,"inside",scoped);
             status.setText(!ok?"请在 LSPosed 启用本模块":scoped?"已连接 LSPosed  ·  系统界面":"请在 LSPosed 勾选「系统界面」");
             status.setTextColor(scoped?green:night?0xffffc585:0xffa2550c);
             if(scoped&&matched>=0){
-                status.setText(matched==Match.ALL?"系统界面已连接  ·  接口匹配 4/4":
-                    "接口匹配 "+Integer.bitCount(matched)+"/4  ·  查看未适配项");
+                status.setText(matched==Match.ALL?Match.status(matched):
+                    "接口匹配 "+Integer.bitCount(matched)+"/"+Match.COUNT+"  ·  查看未适配项");
                 if(matched!=Match.ALL)status.setTextColor(night?0xffffc585:0xffa2550c);
             }
             preview.invalidate();
@@ -87,6 +89,7 @@ public final class Panel extends Screen {
             hint.setText("轻触切换网络场景   "+(preview.scene+1)+" / "+samples.length);
             preview.invalidate();
         });
+        inside=row(l,"充电图标内置","横向电池内显示百分比时，开启后闪电移到数字右侧，关闭后回到电池外。","inside");
         hide=row(l,"隐藏左上角小字","隐藏信号格左上角的 4G / 5G。","hide");
         large=row(l,"纯流量时显示大号制式","在信号右侧显示 4G、5G 和增强制式，自动收起小字。","large");
         arrows=row(l,"隐藏流量上下箭头","隐藏移动信号的收发指示。","arrows");
@@ -99,16 +102,44 @@ public final class Panel extends Screen {
         int scene;
         final KeyMark.Generation generation=new KeyMark.Generation();
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG); final KeyMark mark=new KeyMark();
+        final ChargeMark bolt=new ChargeMark();
+        final Drawable glyph=loadBolt();
+        private Drawable loadBolt(){
+            try{
+                Resources r=getPackageManager().getResourcesForApplication(Protocol.SYSTEM);
+                int id=r.getIdentifier("stat_charge_normal","drawable",Protocol.SYSTEM);
+                return id==0?null:ChargeMark.load(r,id,null);
+            }catch(Exception ignored){return null;}
+        }
+        final RectF batteryRect=new RectF(0,-7.4f,29.4f,7.4f);
+        private void battery(Canvas c,float left){
+            int save=c.save();
+            c.translate(left,0);
+            paint.setStyle(Paint.Style.FILL);paint.setColor(0xff647a74);
+            c.drawRoundRect(0,-7.4f,26.5f,7.4f,5,5,paint);
+            c.drawRoundRect(27.5f,-2.45f,29.4f,2.45f,1,1,paint);
+            int clip=c.save();c.clipRect(0,-8,18.2f,8);
+            paint.setColor(0xff32b956);c.drawRoundRect(0,-7.4f,26.5f,7.4f,5,5,paint);
+            c.restoreToCount(clip);
+            paint.setColor(Color.WHITE);paint.setTextSize(12.4f);paint.setTypeface(Typeface.DEFAULT_BOLD);
+            if(!inside.isChecked()||!bolt.inline(c,batteryRect,"67",paint,glyph)){
+                c.drawText("67",13.25f-paint.measureText("67")/2,4.4f,paint);
+                if(glyph!=null)ChargeMark.draw(c,glyph,37,0,20);
+            }
+            c.restoreToCount(save);
+        }
         Preview(){super(Panel.this);}
         protected void onDraw(Canvas c){
             if(hide==null||merge==null)return;
             boolean cell=scene==2||scene==3||scene>=5,big=cell&&large.isChecked();
             boolean h=hide.isChecked()||big,m=merge.isChecked(),demoVpn=scene==0;
             String gen=switch(scene){case 3->"4G";case 5->"4G+";case 6->"5G+";case 7->"5GA";default->"5G";};
-            float k=Math.min(getWidth()/108f,getHeight()/29f);
+            float k=Math.min(getWidth()/120f,getHeight()/29f);
             c.translate(getWidth()/2f,getHeight()/2f);c.scale(k,k);
             boolean separate=demoVpn&&!m;
-            c.translate(-((cell?(big?(gen.length()>2?58:48):22):49)+(separate?16:0)-(h?0:4))*.5f,0);
+            boolean showArrows=!arrows.isChecked()&&(cell||scene==4);
+            float end=cell?(big?(gen.length()>2?58:48):22):49;
+            c.translate(-(end+6+(inside.isChecked()?29.4f:41.5f)+(showArrows?6:0)+(separate?16:0)-(h?0:4))*.5f,0);
             if(separate){mark.draw(c,h?5:2,0,1.12f,Color.WHITE);c.translate(16,0);}
             paint.setColor(Color.WHITE);paint.setStyle(Paint.Style.FILL);
             for(int i=0;i<4;i++){float x=i*5.9f; c.drawRoundRect(x,-3.4f-1.35f*i,x+3.85f,1.6f,2,2,paint);c.drawCircle(x+1.925f,5.55f,1.925f,paint);}
@@ -117,11 +148,12 @@ public final class Panel extends Screen {
                 paint.setTextScaleX(8.8f/paint.measureText(gen));
                 c.drawText(gen,-4,-2.3f,paint);paint.setTextScaleX(1);
             }
-            if(!arrows.isChecked()&&(cell||scene==4)){
+            if(showArrows){
                 paint.setTypeface(Typeface.DEFAULT_BOLD);
                 paint.setTextSize(6f);c.drawText("↑↓",21.6f,6,paint);
                 c.translate(6,0);
             }
+            battery(c,end+6);
             if(cell){
                 if(big){
                     generation.draw(c,gen,28,0,14.4f,Color.WHITE);

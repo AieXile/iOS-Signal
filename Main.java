@@ -21,9 +21,11 @@ public final class Main extends XposedModule {
     private boolean initialized, textHook, arrowHook, wifiHook, vpnHook, mobileHook;
     private boolean mobileLayout, wifiLayout, mobileMismatch, wifiMismatch;
     private Method mobileVisible,mobileTint;
+    private Battery battery;
+    private boolean batteryHook,inside;
     private int features(){
         return Match.features(textHook,getRat!=null,mobileHook&&!mobileMismatch,
-            arrowHook,wifiHook&&!wifiMismatch,vpnHook);
+            arrowHook,wifiHook&&!wifiMismatch,vpnHook,batteryHook);
     }
     private boolean merging(){return merge&&wifiHook&&vpnHook&&wifiLayout&&!wifiMismatch;}
     private void refreshVpn(){
@@ -51,7 +53,7 @@ public final class Main extends XposedModule {
                 String token=(id+" "+type.substring(type.lastIndexOf('.')+1)).toLowerCase(Locale.ROOT);
                 if(token.contains("notificationrow")||token.contains("notificationstack")||token.contains("remoteviews"))continue;
                 if((token.contains("wifi")||token.contains("mobile")||token.contains("signal")||
-                    token.contains("statusiconcontainer")||token.contains("bindablestatusbar")||token.contains("vpn"))
+                    token.contains("statusiconcontainer")||token.contains("bindablestatusbar")||token.contains("vpn")||token.contains("battery"))
                     &&seen.add(type+"#"+id)){
                     out.append(type).append(" #").append(id).append(" ").append(v.getWidth()).append("x")
                         .append(v.getHeight()).append(" x=").append(Math.round(v.getX())).append(" visible=").append(v.isShown());
@@ -74,8 +76,8 @@ public final class Main extends XposedModule {
             StringBuilder lines=new StringBuilder();
             int mask=features();
             boolean ok=mask==Match.ALL&&prefs!=null;
-            lines.append("接口匹配  ").append(Integer.bitCount(mask)).append("/4\n");
-            String[] labels={"隐藏小字","大号制式","隐藏箭头","VPN 合并"};
+            lines.append("接口匹配  ").append(Integer.bitCount(mask)).append("/").append(Match.COUNT).append('\n');
+            String[] labels={"隐藏小字","大号制式","隐藏箭头","VPN 合并","充电图标"};
             for(int n=0;n<labels.length;n++)lines.append(labels[n]).append((mask&(1<<n))!=0?"  匹配\n":"  跳过\n");
             if(mobileMismatch)lines.append("大号制式跳过  compose_view 缺失或布局不兼容\n");
             if(wifiMismatch)lines.append("VPN 合并跳过  wifi_signal 缺失或类型不兼容\n");
@@ -90,9 +92,13 @@ public final class Main extends XposedModule {
                 .append("\n网络状态  Wi-Fi=").append(wifi).append("  数据=").append(cell).append("  VPN=").append(vpn)
                 .append("\nVPN 系统接口  ").append(watch!=null&&watch.usingController)
                 .append("\n制式模型  ").append(lastType).append("  →  ").append(rat.isEmpty()?"无":rat)
-                .append("\n显示大字  ").append(showLarge()).append("  间距修正峰值 ").append(maxCorrection).append(" px")
+                .append("\n大字条件  ").append(showLarge()).append("  间距修正峰值 ").append(maxCorrection).append(" px")
+                .append("\n流体云收窄行数  ").append(compact.size()).append("  累计收窄 ").append(compactions)
+                .append("  Wi-Fi 同行 ").append(wifiOnRow.size())
                 .append("\n生效设置  hide=").append(hide).append(" large=").append(large)
-                .append(" arrows=").append(arrows).append(" merge=").append(merge);
+                .append(" arrows=").append(arrows).append(" merge=").append(merge)
+                .append("\n充电图标  ").append(inside?"内置":"外置");
+            if(batteryHook)lines.append("  ").append(battery.report());
             if(!ok||channel.getBoolean("manual",false))lines.append(layout());
             app.sendBroadcast(new Intent(Protocol.RESPONSE).setPackage(Protocol.APP)
                 .putExtra("probe",nonce).putExtra("ok",ok)
@@ -117,6 +123,15 @@ public final class Main extends XposedModule {
     private volatile String lastType="initial";
     private final Set<ViewGroup> mobileViews=Collections.newSetFromMap(new WeakHashMap<>());
     private final Map<View,Integer> originalMargins=new WeakHashMap<>();
+    private final Set<ViewGroup> wifiOnRow=Collections.newSetFromMap(new WeakHashMap<>());
+    private final Map<ViewGroup,WeakReference<Gap>> gaps=new WeakHashMap<>();
+    private Gap gapOf(ViewGroup host){
+        WeakReference<Gap> ref=gaps.get(host);
+        return ref==null?null:ref.get();
+    }
+    private final Set<ViewGroup> compact=Collections.newSetFromMap(new WeakHashMap<>());
+    private int compactions;
+    private boolean largeOnRow(ViewGroup host){return showLarge()&&!wifiOnRow.contains(host)&&!compact.contains(host);}
     private KeyMark.Generation labelPaint;
     private int composeId;
     private final Runnable updateMobile=this::updateMobiles;
@@ -139,6 +154,8 @@ public final class Main extends XposedModule {
             merge=prefs.getBoolean("merge",true);
             arrows=prefs.getBoolean("arrows",true);
             large=prefs.getBoolean("large",true);
+            inside=prefs.getBoolean("inside",false);
+            if(batteryHook)battery.setInside(inside);
             if(arrowState!=null)try{writeState.invoke(arrowState,Boolean.valueOf(arrows));}catch(Throwable e){warn(e);}
             updateMobiles();
             watch.signal();
@@ -239,6 +256,11 @@ public final class Main extends XposedModule {
         return composeId==0?null:host.findViewById(composeId);
     }
     private void applySpace(ViewGroup host){
+        Gap gap=gapOf(host);
+        if(gap!=null&&gap.managed){
+            host.requestLayout();
+            return;
+        }
         View content=compose(host);
         if(content==null||content.getParent()!=host||!(content.getLayoutParams() instanceof FrameLayout.LayoutParams))return;
         FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)content.getLayoutParams();
@@ -246,24 +268,30 @@ public final class Main extends XposedModule {
         float d=host.getResources().getDisplayMetrics().density;
         // Keep the intrinsic width of the signal drawable. The host measures the
         // label or the inter-icon gap as part of its own slot before positioning.
-        int reserve=showLarge()?Math.round((rat.length()==3?30f:23f)*d):wifi&&wifiHook&&wifiLayout?Math.round(1.5f*d):0;
+        int reserve=largeOnRow(host)?Protocol.labelWidth(rat,d):
+            (wifi||wifiOnRow.contains(host))&&wifiHook&&wifiLayout?Math.round(1.5f*d):0;
         if(lp.getMarginEnd()!=base+reserve){
             lp.setMarginEnd(base+reserve);
             content.setLayoutParams(lp);
         }
     }
-    // The parent animates the two slots independently. For the few frames
-    // where the reserved gap is compressed, shift just the signal content.
+    // Anchor to the nested Wi-Fi glyph, not the animated outer slot. The
+    // view can stay on screen even after Android changes its default network.
     private final class Gap implements ViewTreeObserver.OnPreDrawListener,View.OnAttachStateChangeListener {
         final ViewGroup host;
         final View content;
         View peer;
-        float applied;
-        final float gap,limit;
+        ImageView glyph;
+        float applied,alignedEnd=Float.NaN;
+        boolean unclipped;
+        final RectF bounds=new RectF();
+        boolean managed,measuredWifi,transfer,labelShown,beforeFade;
+        int wifiWidth,reserved;
+        long waitUntil,entering;
+        final Runnable remeasure;
         Gap(ViewGroup host,View content){
-            this.host=host;this.content=content;
-            float d=host.getResources().getDisplayMetrics().density;
-            gap=Math.round(1.5f*d);limit=Math.round(3.5f*d);
+            this.host=host;this.content=content;gaps.put(host,new WeakReference<>(this));
+            remeasure=host::requestLayout;
             host.addOnAttachStateChangeListener(this);
             if(host.isAttachedToWindow())onViewAttachedToWindow(host);
         }
@@ -274,30 +302,237 @@ public final class Main extends XposedModule {
         @Override public void onViewDetachedFromWindow(View v){
             ViewTreeObserver tree=host.getViewTreeObserver();
             if(tree.isAlive())tree.removeOnPreDrawListener(this);
-            shift(0);peer=null;
+            clearMeasure();shift(0);peer=null;glyph=null;wifiOnRow.remove(host);compact.remove(host);
+        }
+        void clearMeasure(){
+            managed=measuredWifi=transfer=labelShown=beforeFade=false;
+            alignedEnd=Float.NaN;
+            entering=waitUntil=0;reserved=wifiWidth=0;
+            host.removeCallbacks(remeasure);
+        }
+        int sharedWidth(){
+            return Protocol.sharedWidth(wifiWidth,host.getResources().getDisplayMetrics().density);
+        }
+        boolean waiting(){return waitUntil>SystemClock.uptimeMillis();}
+        void measure(View wifiSlot){
+            if(content.getParent()!=host||!(content.getLayoutParams() instanceof FrameLayout.LayoutParams lp))return;
+            float d=host.getResources().getDisplayMetrics().density;
+            boolean present=wifiSlot!=null;
+            boolean changed=managed&&measuredWifi!=present;
+            if(present){
+                int w=wifiSlot.getWidth()+wifiSlot.getPaddingStart()+wifiSlot.getPaddingEnd();
+                if(w>0)wifiWidth=w;
+            }
+            // Only bridge callback ordering. Never draw a RAT until cellular
+            // service is actually reported. One timeout, no per-frame layouts.
+            long now=SystemClock.uptimeMillis();
+            if(present||!large||rat.isEmpty()||showLarge()||!host.isShown())waitUntil=0;
+            else if(changed){
+                int data=android.provider.Settings.Global.getInt(host.getContext().getContentResolver(),"mobile_data",0);
+                if(data==1)waitUntil=now+1100;
+            }else if(waitUntil==0&&wifi&&reserved>0&&!compact.contains(host)){
+                waitUntil=now+250;
+            }
+            if(now>=waitUntil)waitUntil=0;
+            host.removeCallbacks(remeasure);
+            if(waitUntil>0)host.postDelayed(remeasure,waitUntil-now+1);
+            int next=Protocol.allocation(present,showLarge(),waitUntil>0,compact.contains(host),sharedWidth(),d);
+            // Only the single layout that exchanges two occupied slots needs
+            // to discard the stale X origin; all other ROM motion is untouched.
+            if(changed){
+                transfer=next>0&&reserved>0&&!compact.contains(host);
+                beforeFade=present&&transfer;
+            }
+            measuredWifi=present;managed=true;reserved=next;
+            int base=originalMargins.computeIfAbsent(content,k->lp.getMarginEnd());
+            if(lp.getMarginEnd()!=base+next){
+                lp.setMarginEnd(base+next);
+                lp.resolveLayoutDirection(host.getLayoutDirection());
+                content.forceLayout();host.forceLayout();
+            }
         }
         void shift(float next){
             if(applied==next)return;
+            boolean outside=next<0||content.getRight()+next>host.getWidth();
+            if(outside&&host.getClipChildren()){host.setClipChildren(false);unclipped=true;}
+            if(!outside&&unclipped){host.setClipChildren(true);unclipped=false;}
             content.setTranslationX(content.getTranslationX()-applied+next);
             applied=next;
-            maxCorrection=Math.max(maxCorrection,Math.round(-next));
+        }
+        boolean findGlyph()throws Exception{
+            if(!wifiLayout||signalId==0||host.getLayoutDirection()!=View.LAYOUT_DIRECTION_LTR)return false;
+            if(peer==null||peer.getParent()!=host.getParent()||glyph==null||!glyph.isAttachedToWindow()||!glyph.isShown()){
+                peer=null;glyph=null;
+                for(View v:wifiViews)if(v!=null&&v.getParent()==host.getParent()&&v.isShown()
+                    &&v.findViewById(signalId) instanceof ImageView img&&img.isShown()){
+                    peer=v;glyph=img;break;
+                }
+            }
+            return peer!=null&&glyph.getWidth()>0&&glyph.getDrawable()!=null
+                &&((Integer)visibleState.invoke(peer))==0;
         }
         float correction()throws Exception{
-            if(!wifiHook||!wifiLayout||!wifi||host.getVisibility()!=View.VISIBLE||!host.isShown()||host.getLayoutDirection()!=View.LAYOUT_DIRECTION_LTR)return 0;
-            if(peer==null||peer.getParent()!=host.getParent()){
-                peer=null;
-                for(View v:wifiViews)if(v!=null&&v.getParent()==host.getParent()){peer=v;break;}
+            boolean present=findGlyph()&&(!managed||measuredWifi);
+            if(present?wifiOnRow.add(host):wifiOnRow.remove(host))host.post(updateMobile);
+            if(!host.isShown()||!content.isShown()||content.getParent()!=host
+                    ||((Integer)mobileVisible.invoke(host))!=0)return 0;
+            // ColorOS lays out the Wi-Fi slot before the alpha animation. Its
+            // spacer can change during this delay. Keep the last row-relative
+            // anchor until the native glyph is actually visible.
+            if(beforeFade&&measuredWifi&&!compact.contains(host)&&(!present||peer.getAlpha()==0)){
+                if(host.getParent() instanceof View p&&Float.isFinite(alignedEnd))
+                    return Protocol.beforeWifiFade(alignedEnd,rowEnd(p),host.getResources().getDisplayMetrics().density);
             }
-            if(peer==null||peer.getVisibility()!=View.VISIBLE||peer.getAlpha()<.1f||peer.getWidth()==0)return 0;
-            float left=peer.getX()+(Float)wifiOffset.invoke(peer);
-            float right=host.getX()+(Float)mobileOffset.invoke(host)+content.getRight();
-            if(left<=host.getX()||left-right>=gap)return 0;
-            return Math.max(-limit,Math.round(left-right-gap));
+            if(!present)return 0;
+            if(peer.getAlpha()>0)beforeFade=false;
+            bounds.set(glyph.getDrawable().getBounds());
+            if(bounds.isEmpty())return 0;
+            glyph.getImageMatrix().mapRect(bounds);
+            float left=glyph.getPaddingLeft()+bounds.left;
+            for(View v=glyph;v!=peer;){
+                if(!(v.getParent() instanceof View p))return 0;
+                left+=v.getX()-p.getScrollX();v=p;
+            }
+            left+=peer.getX()+(Float)wifiOffset.invoke(peer);
+            float right=host.getX()+(Float)mobileOffset.invoke(host)+content.getX()-applied
+                +content.getWidth()-content.getPaddingRight();
+            float delta=Protocol.signalShift(left-right,host.getResources().getDisplayMetrics().density);
+            maxCorrection=Math.max(maxCorrection,Math.round(Math.abs(delta)));
+            return delta;
+        }
+        float rowEnd(View parent)throws Exception{
+            return parent.getWidth()-host.getX()-(Float)mobileOffset.invoke(host)-content.getLeft();
         }
         @Override public boolean onPreDraw(){
-            try{shift(correction());}catch(Throwable ignored){shift(0);}
+            try{
+                shift(correction());
+                if(!beforeFade&&managed&&reserved>0&&!compact.contains(host)&&host.isShown()
+                    &&((Integer)mobileVisible.invoke(host))==0&&host.getParent() instanceof View p)
+                    alignedEnd=rowEnd(p)-applied;
+                boolean draw=largeOnRow(host)&&(!managed||!measuredWifi&&reserved>0)&&host.isShown()
+                    &&content.isShown()&&((Integer)mobileVisible.invoke(host))==0;
+                if(draw!=labelShown){
+                    labelShown=draw;
+                    entering=draw&&android.animation.ValueAnimator.areAnimatorsEnabled()?SystemClock.uptimeMillis():0;
+                    host.invalidate();
+                }
+            }catch(Throwable ignored){shift(0);entering=0;}
             return true;
         }
+        float opacity(){
+            if(entering==0)return 1;
+            float a=Protocol.ease(SystemClock.uptimeMillis()-entering,150);
+            if(a>=1)entering=0;
+            else host.postInvalidateOnAnimation();
+            return a;
+        }
+    }
+    private void setupHandover(ClassLoader cl)throws Exception{
+        Class<?> row=Class.forName(PKG+".statusbar.phone.StatusIconContainer",false,cl).asSubclass(ViewGroup.class);
+        Class<?> state=Class.forName(row.getName()+"$StatusIconState",false,cl);
+        Class<?> icon=Class.forName(PKG+".statusbar.StatusIconDisplayable",false,cl);
+        Class<?> wifiType=Match.owner(cl,"com.oplus.systemui.statusbar.phone.signal.widget.OplusModernStatusBarWifiView");
+        Method visible=icon.getMethod("isIconVisible"),blocked=icon.getMethod("isIconBlocked");
+        Method x=state.getMethod("getXTranslation");
+        java.lang.reflect.Field distance=state.getDeclaredField("distanceToViewEnd");
+        if(distance.getType()!=float.class||x.getReturnType()!=float.class)throw new NoSuchFieldException("slot distance");
+        distance.setAccessible(true);
+        Method measure=Match.instance(row,true,"onMeasure",void.class,int.class,int.class);
+        Method apply=Match.instance(state,true,"applyToView",void.class,View.class);
+        hook(apply).intercept(chain->{
+            try{
+                if(chain.getArg(0) instanceof ViewGroup host&&host.getParent() instanceof ViewGroup parent){
+                    Gap g=gapOf(host);
+                    if(g!=null&&g.managed&&g.transfer
+                            &&host.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR){
+                        g.transfer=false;
+                        Object s=chain.getThisObject();
+                        float end=parent.getWidth()-(Float)x.invoke(s)-host.getWidth();
+                        if(end>=0&&Float.isFinite(end))distance.setFloat(s,end);
+                    }
+                }
+            }catch(Throwable ignored){}
+            return chain.proceed();
+        });
+        hook(measure).intercept(chain->{
+            ViewGroup parent=(ViewGroup)chain.getThisObject();
+            Gap g=null;
+            try{
+                View active=null;
+                for(int i=0;i<parent.getChildCount();i++){
+                    View v=parent.getChildAt(i);
+                    if(wifiType.isInstance(v)&&Boolean.TRUE.equals(visible.invoke(v))&&!Boolean.TRUE.equals(blocked.invoke(v)))active=v;
+                    if(g==null&&v instanceof ViewGroup h)g=gapOf(h);
+                }
+                if(g!=null)g.measure(active);
+            }catch(Throwable ignored){if(g!=null)g.clearMeasure();}
+            return chain.proceed();
+        });
+    }
+    private void setCompact(ViewGroup host,boolean next){
+        if(!(next?compact.add(host):compact.remove(host)))return;
+        if(next)compactions++;
+        // Never mutate a child's LayoutParams inside StatusIconContainer.onLayout.
+        host.post(()->{
+            if(host.isAttachedToWindow())try{applySpace(host);host.invalidate();}catch(Throwable ignored){}
+        });
+    }
+    private void setupCloud(ClassLoader cl)throws Exception{
+        String pkg="com.oplus.systemui.statusbar.seeding.";
+        Class<?> owner=Class.forName(pkg+"OplusSeedlingCardController",false,cl);
+        Class<?> location=Class.forName(PKG+".statusbar.phone.StatusBarLocation",false,cl);
+        Class<?> row=Class.forName(PKG+".statusbar.phone.StatusIconContainer",false,cl).asSubclass(ViewGroup.class);
+        Method calculate=Match.instance(owner,true,"calculateIconTranslations",void.class,location,row,boolean.class);
+        java.lang.reflect.Field dispatcher=owner.getDeclaredField("hiddenIconDispatcher");
+        dispatcher.setAccessible(true);
+        Class<?> iface=dispatcher.getType();
+        Method areas=iface.getMethod("getHiddenAreas",location);
+        Method scale=iface.getMethod("getLastShouldScale",location);
+        Method span=Class.forName(pkg+"ILocationCalculatorKt",false,cl)
+            .getMethod("computeSeedlingHiddenLocation",View.class,boolean.class);
+        Method first=span.getReturnType().getMethod("getFirst"),second=span.getReturnType().getMethod("getSecond");
+        Method x=Class.forName(PKG+".statusbar.notification.stack.ViewState",false,cl).getMethod("getXTranslation");
+        if(!Modifier.isStatic(span.getModifiers())||x.getReturnType()!=float.class||
+                !List.class.isAssignableFrom(areas.getReturnType()))throw new NoSuchMethodException("cloud geometry");
+        hook(calculate).intercept(chain->{
+            Object result=chain.proceed();
+            ViewGroup container=(ViewGroup)chain.getArg(1);
+            if(container==null||mobileViews.isEmpty())return result;
+            for(int i=0;i<container.getChildCount();i++){
+                if(!(container.getChildAt(i) instanceof ViewGroup host)||!mobileViews.contains(host))continue;
+                boolean small=false;
+                try{
+                    Gap g=gapOf(host);
+                    boolean shared=g!=null&&g.managed;
+                    if(container.getLayoutDirection()!=View.LAYOUT_DIRECTION_LTR)continue;
+                    if(shared?(g.measuredWifi||(!showLarge()&&!g.waiting())):(!showLarge()||wifiOnRow.contains(host)))continue;
+                    Object dispatch=dispatcher.get(chain.getThisObject()),where=chain.getArg(0);
+                    List<?> hidden=(List<?>)areas.invoke(dispatch,where);
+                    if(hidden==null||hidden.isEmpty())continue;
+                    View content=compose(host);
+                    Integer base=originalMargins.get(content);
+                    if(base==null||!(content.getLayoutParams() instanceof FrameLayout.LayoutParams lp))continue;
+                    int tag=host.getResources().getIdentifier("status_bar_view_state_tag","id",PKG);
+                    Object target=tag==0?null:host.getTag(tag);
+                    if(target==null)continue;
+                    Object pair=span.invoke(null,container,scale.invoke(dispatch,where));
+                    int start=((Number)first.invoke(pair)).intValue(),end=((Number)second.invoke(pair)).intValue();
+                    float factor=(end-start)/(float)container.getWidth();
+                    if(!(factor>0&&factor<=2))continue;
+                    // Use the ROM's target, not a transient animated translation.
+                    int right=start+Math.round(((Float)x.invoke(target)+host.getWidth())*factor);
+                    int nativeWidth=Math.round((host.getWidth()-Math.max(0,lp.getMarginEnd()-base))*factor);
+                    float d=host.getResources().getDisplayMetrics().density;
+                    int fullLabel=Math.round((shared?g.sharedWidth():Protocol.labelWidth(rat,d))*factor);
+                    for(Object area:hidden)if(area instanceof Rect r&&!r.isEmpty()&&
+                            Protocol.cloudOverlap(right,nativeWidth,fullLabel,r.left,r.right,compact.contains(host)?Math.round(d):0)){
+                        small=true;break;
+                    }
+                }catch(Throwable ignored){/* Fall back to native visibility on ROM changes. */}
+                finally{setCompact(host,small);}
+            }
+            return result;
+        });
     }
     private void setupMobile(ClassLoader cl)throws Exception{
         Class<?> type=Match.owner(cl,"com.oplus.systemui.statusbar.pipeline.shared.ui.view.OplusSingleBindableStatusBarComposeIconView").asSubclass(ViewGroup.class);
@@ -311,8 +546,10 @@ public final class Main extends XposedModule {
                 Object result=chain.proceed();
                 try{
                     java.io.PrintWriter out=(java.io.PrintWriter)chain.getArg(0);
+                    Gap g=gapOf((ViewGroup)chain.getThisObject());
                     out.println("      iOSSignal wifi="+wifi+" features="+features()+" hide="+hide+" cell="+cell+" vpn="+vpn+" merge="+merge+" large="+large+
                         " arrows="+arrows+" rat="+rat+" model="+lastType+" show="+showLarge()+
+                        " slot="+(g==null?"none":g.managed+"/"+g.measuredWifi+"/"+g.wifiWidth+"/"+g.reserved+"/"+g.applied)+
                         " security="+watch.usingController+" gapFixPx="+maxCorrection+
                         " layout="+mobileLayout+"/"+wifiLayout+" text="+textSeen.get()+" arrowsSeen="+arrowsSeen);
                 }catch(Throwable ignored){}
@@ -334,12 +571,17 @@ public final class Main extends XposedModule {
                     host.post(updateMobile);
                     if(mobileOffset!=null&&wifiOffset!=null&&wifiHook)new Gap(host,content);
                 }
-                if(!showLarge()||((Integer)mobileVisible.invoke(host))!=0||!content.isShown())return result;
+                if(!largeOnRow(host)||((Integer)mobileVisible.invoke(host))!=0||!content.isShown())return result;
                 float d=host.getResources().getDisplayMetrics().density;
                 float start=content.getRight();
-                if(host.getWidth()-start<(rat.length()==3?28f:20f)*d)return result;
+                Gap g=gapOf(host);
+                if(g!=null&&g.managed&&(g.measuredWifi||g.reserved==0))return result;
+                float available=host.getWidth()-start;
+                if(available<18*d)return result;
                 if(labelPaint==null)labelPaint=new KeyMark.Generation();
-                labelPaint.draw((Canvas)chain.getArg(0),rat,start+4.2f*d,host.getHeight()*.5f,13.1f*d,tint(host,null));
+                int color=tint(host,null);
+                if(g!=null)color=(color&0xffffff)|(Math.round(Color.alpha(color)*g.opacity())<<24);
+                labelPaint.drawFitted((Canvas)chain.getArg(0),rat,start,available,host.getHeight()*.5f,d,color);
             }catch(Throwable ignored){}
             return result;
         });
@@ -495,6 +737,33 @@ public final class Main extends XposedModule {
         });
         Log.i(TAG,"Wi-Fi corner ready");
     }
+    private void setupBattery(ClassLoader cl)throws Exception{
+        Battery b=new Battery(cl);
+        hook(b.drawContent).intercept(chain->{
+            try{
+                if(b.draw((android.graphics.drawable.Drawable)chain.getThisObject(),
+                        (Canvas)chain.getArg(0),(RectF)chain.getArg(1)))return null;
+            }catch(Throwable error){warn(error);}
+            return chain.proceed();
+        });
+        for(Method m:new Method[]{b.chargeChanged,b.iconChanged}){
+            hook(m).intercept(chain->{
+                Object result=chain.proceed();
+                try{b.changed((ViewGroup)chain.getThisObject());}catch(Throwable error){warn(error);}
+                return result;
+            });
+        }
+        hook(b.bindCharge).intercept(chain->{
+            Object result=chain.proceed();
+            try{b.changed((ViewGroup)chain.getArg(1));}catch(Throwable error){warn(error);}
+            return result;
+        });
+        hook(b.dispatch).intercept(chain->{
+            try{b.observe((ViewGroup)chain.getThisObject());}catch(Throwable error){warn(error);}
+            return chain.proceed();
+        });
+        battery=b;b.start(inside);
+    }
     @Override public void onPackageReady(PackageReadyParam p){
         if(!PKG.equals(p.getPackageName()) || !PKG.equals(Application.getProcessName()) || !ready.compareAndSet(false,true))return;
         ui=new Handler(Looper.getMainLooper());
@@ -509,6 +778,7 @@ public final class Main extends XposedModule {
         try{prefs=getRemotePreferences("icons");prefs.registerOnSharedPreferenceChangeListener(listener);refresh();}
         catch(Throwable e){prefs=null;hooks.put("设置通道",Match.reason(e));warn(e);}
         if(prefs!=null){
+            batteryHook=install("电池布局",cl,this::setupBattery);
             install("Compose 动态开关",cl,this::setupState);
             textHook=install("制式文字",cl,this::setupText);
             arrowHook=install("流量箭头",cl,this::setupArrows);
@@ -520,6 +790,9 @@ public final class Main extends XposedModule {
             }else hooks.put("VPN 合并","跳过 · 缺少 Wi-Fi 组件");
             if((textHook&&getRat!=null)||wifiHook)mobileHook=install("双卡信号",cl,this::setupMobile);
             else hooks.put("双卡信号","跳过 · 无制式模型或 Wi-Fi 组件");
+            if(mobileHook&&textHook&&getRat!=null)install("流体云避让",cl,this::setupCloud);
+            if(mobileHook&&wifiHook&&wifiOffset!=null&&mobileOffset!=null)
+                install("切网占位",cl,this::setupHandover);
         }
         initialized=true;
         try{log(Log.INFO,TAG,"Ready "+hooks.toString());}catch(Throwable ignored){}

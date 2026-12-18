@@ -19,12 +19,21 @@ public class Check {
         reject(Check.class,"staticIcon",int.class);
         reject(Abstract.class,"getIcon",int.class);
         reject(Check.class,"removed",int.class);
-        for(int i=0;i<64;i++){
-            int mask=Match.features((i&1)!=0,(i&2)!=0,(i&4)!=0,(i&8)!=0,(i&16)!=0,(i&32)!=0);
-            int expected=(i&1)|((i&7)==7?2:0)|((i&8)>>1)|((i&48)==48?8:0);
+        for(int i=0;i<128;i++){
+            int mask=Match.features((i&1)!=0,(i&2)!=0,(i&4)!=0,(i&8)!=0,(i&16)!=0,(i&32)!=0,(i&64)!=0);
+            int expected=(i&1)|((i&7)==7?2:0)|((i&8)>>1)|((i&48)==48?8:0)|((i&64)>>2);
             if(mask!=expected)throw new AssertionError("feature combination "+i);
         }
-        System.out.println("64 feature combinations and 6 method checks passed");
+        if(!Match.status(Match.ALL).endsWith("5/5"))throw new AssertionError("mask");
+        for(float h:new float[]{14.8f,24,46,60})for(float digits:new float[]{.4f,.91f,1.38f}){
+            float w=1.72f*h,tw=digits*h,th=.61f*h;
+            for(float iconWidth:new float[]{.43125f*h,.747f*h}){
+                float scale=Protocol.digitScale(w,h,tw,th,iconWidth);
+                if(scale<=0||scale>1||scale*tw+iconWidth+h*.26f>w||scale*th>.60f*h)throw new AssertionError("inline size");
+            }
+        }
+        if(Protocol.digitScale(0,0,2,3,1)!=0||Protocol.digitScale(12,10,5,6,15)!=0)throw new AssertionError("invalid bounds");
+        System.out.println("128 feature combinations, 6 method checks and battery layouts passed");
     }
     private static void compose(String dex){
         int index=dex.indexOf("NetworkTypeText-"),start=dex.indexOf('(',index),end=dex.indexOf(')',start);
@@ -47,6 +56,50 @@ public class Check {
     }
     public static void main(String[] args)throws Exception{
         matching();
+        for(int duration:new int[]{150}){
+            float last=0;
+            for(int ms=-50;ms<=duration+50;ms++){
+                float t=Protocol.ease(ms,duration);
+                if(t<last||t>1||(ms<=0&&t!=0)||(ms>=duration&&t!=1))throw new AssertionError("transition");
+                last=t;
+            }
+        }
+        // 1080-wide recording. Subtract four pixels of transparent vector edges.
+        for(int gap:new int[]{17,24,23,21,20,19,18,17,16,14,12,11,10,9,9,9,17}){
+            float shift=Protocol.signalShift(gap-4,3.15f);
+            if(gap-shift!=17)throw new AssertionError("Wi-Fi gap "+gap);
+        }
+        if(Protocol.signalShift(62,3.15f)!=0||Protocol.signalShift(-24,3.15f)!=0||
+                Protocol.signalShift(Float.NaN,3.15f)!=0)throw new AssertionError("unrelated icon");
+        System.out.println("Wi-Fi gap sequence and out-of-range checks passed");
+        for(float end:new float[]{172,163,163,163,163,163,172})
+            if(end-Protocol.beforeWifiFade(172,end,3.5f)!=172)throw new AssertionError("pre-fade anchor");
+        if(Protocol.beforeWifiFade(172,91,3.5f)!=0)throw new AssertionError("large translation");
+        for(float d:new float[]{1,2,3.5f,4})for(int wifi:new int[]{Math.round(20*d),Math.round(23*d),Math.round(25*d)}){
+            int shared=Protocol.sharedWidth(wifi,d);
+            int connected=wifi+Protocol.allocation(true,false,false,false,shared,d);
+            if(connected!=shared||shared!=Protocol.allocation(false,true,false,false,shared,d)||
+               shared!=Protocol.allocation(false,false,true,false,shared,d))throw new AssertionError("slot drift");
+            for(boolean waiting:new boolean[]{true,false})
+                if(Protocol.allocation(false,true,waiting,true,shared,d)!=0||
+                   Protocol.allocation(false,false,waiting,true,shared,d)!=0)throw new AssertionError("compact release");
+            if(Protocol.allocation(false,false,false,false,shared,d)!=0)throw new AssertionError("no service");
+            if(!Protocol.cloudOverlap(1004,68,shared,338,1004-68-shared+1,0))throw new AssertionError("cloud");
+        }
+        System.out.println("Wi-Fi, shared RAT, callback delay, compact release and no-service checks passed");
+        for(String label:List.of("4G","5G","5GA","5G+","4G+")){
+            int width=Protocol.labelWidth(label,3.5f);
+            if(width!=(label.length()==3?105:81))throw new AssertionError(label);
+            int edge=1004-68-width;
+            for(int end:new int[]{878,920,980}){
+                if(!Protocol.cloudOverlap(1004,68,width,338,end,0))throw new AssertionError("expanded "+label);
+                if(!Protocol.cloudOverlap(1004,68,width,338,end,4))throw new AssertionError("compact "+label);
+            }
+            if(Protocol.cloudOverlap(1004,68,width,338,edge,0)||!Protocol.cloudOverlap(1004,68,width,338,edge,4)
+               ||Protocol.cloudOverlap(1004,68,width,338,edge-5,4)||Protocol.cloudOverlap(1004,68,width,1005,1120,0)
+               ||Protocol.cloudOverlap(1004,68,width,900,900,0))throw new AssertionError("restore "+label);
+        }
+        System.out.println("Cloud overlap, compact stability and restoration passed");
         for(String[] sample:new String[][]{{"FiveGA","5GA"},{"NR5GPlus","5G+"},{"FiveGPlus","5G+"},
                 {"FourGPlus","4G+"},{"LTEPlus","4G+"},{"LTE","4G"},{"NR5G","5G"},{"Unknown",""},{"ThreeG",""}}){
             if(!Protocol.label(sample[0]).equals(sample[1]))throw new AssertionError(sample[0]);
@@ -63,7 +116,13 @@ public class Check {
         }
         String text=String.join("\n",names.values());
         compose(text);
-        for(String key:new String[]{"getActivityIndicatorIconResId()I","NetworkTypeText-","isVpnEnabled()Z","getVisibleState()I"}){
+        for(String key:new String[]{"getActivityIndicatorIconResId()I","NetworkTypeText-","isVpnEnabled()Z","getVisibleState()I",
+                "calculateIconTranslations(Lcom/android/systemui/statusbar/phone/StatusBarLocation;Lcom/android/systemui/statusbar/phone/StatusIconContainer;Z)V",
+                "getHiddenAreas(Lcom/android/systemui/statusbar/phone/StatusBarLocation;)Ljava/util/ArrayList;",
+                "getLastShouldScale(Lcom/android/systemui/statusbar/phone/StatusBarLocation;)Z",
+                "computeSeedlingHiddenLocation(Landroid/view/View;Z)Lkotlin/Pair;","getXTranslation()F",
+                "drawContent(Landroid/graphics/Canvas;Landroid/graphics/RectF;)V","setBatteryCharge(","setBatteryIcon(","getBatteryCharge(",
+                "bind$updateChargingView(Landroid/widget/ImageView;Lcom/oplus/systemui/statusbar/pipeline/battery/ui/view/StatBatteryMeterView;Lcom/oplus/systemui/statusbar/pipeline/battery/ui/model/ChargeIcon;)V"}){
             if(!text.contains(key))throw new AssertionError(key);
         }
         for(String name:List.of("FiveGA","NR5GPlus","FourGPlus"))if(!models.contains(name))throw new AssertionError(name);

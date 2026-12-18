@@ -41,7 +41,7 @@ public final class Details extends Screen {
         TextView name=label(getString(getApplicationInfo().labelRes),22,ink,true);name.setGravity(Gravity.CENTER);add(top,name,-1,13);
         TextView version=label("v"+Protocol.VERSION+"   ·   LSPosed 模块",13,green,true);version.setGravity(Gravity.CENTER);
         add(top,version,-1,6);
-        TextView intro=label("为双卡状态栏定制信号显示。可隐藏流量箭头，放大移动网络制式，或把 VPN 钥匙合并到 Wi-Fi 图标。",14,sub,false);
+        TextView intro=label("自定义双卡制式、流量箭头、Wi-Fi 钥匙角标和横向电池的充电闪电位置。",14,sub,false);
         intro.setLineSpacing(dp(4),1);add(top,intro,-1,17);
         LinearLayout env=box();add(env,label("运行环境",18,ink,true),-1,0);
         item(env,"当前机型",device());item(env,"系统版本",Build.DISPLAY);

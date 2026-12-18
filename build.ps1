@@ -19,7 +19,7 @@ foreach($lib in 'api','service','interface'){
 }
 $classes="build/classes-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Force $classes,dex | Out-Null
-javac -encoding UTF-8 --release 17 -cp "build/api/classes.jar;build/service/classes.jar;build/interface/classes.jar;$android" -d $classes Main.java Match.java Panel.java KeyMark.java NetworkWatch.java Details.java Screen.java Protocol.java Survey.java
+javac -encoding UTF-8 --release 17 -cp "build/api/classes.jar;build/service/classes.jar;build/interface/classes.jar;$android" -d $classes Main.java Match.java Panel.java KeyMark.java NetworkWatch.java Details.java Screen.java Protocol.java Survey.java Battery.java ChargeMark.java
 jar cf code.jar -C $classes .
 d8.bat --min-api 33 --lib $android --classpath build/api/classes.jar --output dex code.jar build/service/classes.jar build/interface/classes.jar
 aapt2 compile --dir res -o resources.zip
@@ -34,7 +34,7 @@ if(!$env:IOS_SIGNAL_KEYSTORE){
     Write-Host "Unsigned APK: $pwd/aligned.apk"
     return
 }
-$out="build/iOS-Signal-2.9.apk"
+$out="build/iOS-Signal-3.5.apk"
 $passArgs=@()
 if($env:IOS_SIGNAL_PASSWORD_FILE){$passArgs=@('--ks-pass',"file:$env:IOS_SIGNAL_PASSWORD_FILE")}
 apksigner.bat sign --ks $env:IOS_SIGNAL_KEYSTORE @passArgs --v4-signing-enabled false --out $out aligned.apk
