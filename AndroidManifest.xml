@@ -1,7 +1,9 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.aiexile.pui.networktext" android:versionCode="26" android:versionName="2.6">
-  <uses-sdk android:minSdkVersion="37" android:targetSdkVersion="37"/>
-  <application android:label="@string/title" android:icon="@drawable/mark" android:description="@string/about" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:extractNativeLibs="false">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.aiexile.pui.networktext" android:versionCode="28" android:versionName="2.7">
+  <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="37"/>
+  <queries><package android:name="com.android.systemui"/></queries>
+  <application android:label="@string/title" android:icon="@mipmap/launcher" android:roundIcon="@mipmap/launcher" android:description="@string/about" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:extractNativeLibs="false">
     <provider android:name="io.github.libxposed.service.XposedProvider" android:authorities="cn.aiexile.pui.networktext.XposedService" android:exported="true" android:directBootAware="true"/>
+    <activity android:name=".Details" android:exported="false"/>
     <activity android:name=".Panel" android:exported="true">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>

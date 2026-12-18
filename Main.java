@@ -15,7 +15,79 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class Main extends XposedModule {
-    private static final String PKG = "com.android.systemui", TAG = "PuiSignal";
+    private static final String PKG = Protocol.SYSTEM, TAG = "iOSSignal";
+    private final Map<String,String> hooks=new LinkedHashMap<>();
+    private volatile boolean arrowsSeen;
+    private boolean supported, initialized;
+    private String lastProbe="";
+    private SharedPreferences channel;
+    private final SharedPreferences.OnSharedPreferenceChangeListener commands=(p,k)->this.ui.post(this::command);
+    private String layout(){
+        StringBuilder out=new StringBuilder("\n\n状态栏布局 · px\n");
+        try{
+            Class<?> window=Class.forName("android.view.WindowManagerGlobal");
+            Object manager=window.getMethod("getInstance").invoke(null);
+            Object roots=window.getMethod("getWindowViews").invoke(manager);
+            Set<String> seen=new LinkedHashSet<>();
+            ArrayDeque<View> queue=new ArrayDeque<>();
+            if(roots instanceof List<?>)for(Object obj:(List<?>)roots)if(obj instanceof View)queue.add((View)obj);
+            int budget=1800;
+            while(!queue.isEmpty()&&--budget>0&&out.length()<4200){
+                View v=queue.remove();
+                String type=v.getClass().getName(),id="";
+                if(v.getId()>0)try{id=v.getResources().getResourceEntryName(v.getId());}catch(Exception ignored){}
+                String token=(id+" "+type.substring(type.lastIndexOf('.')+1)).toLowerCase(Locale.ROOT);
+                if(token.contains("notificationrow")||token.contains("notificationstack")||token.contains("remoteviews"))continue;
+                if((token.contains("wifi")||token.contains("mobile")||token.contains("signal")||
+                    token.contains("statusiconcontainer")||token.contains("bindablestatusbar")||token.contains("vpn"))
+                    &&seen.add(type+"#"+id)){
+                    out.append(type).append(" #").append(id).append(" ").append(v.getWidth()).append("x")
+                        .append(v.getHeight()).append(" x=").append(Math.round(v.getX())).append(" visible=").append(v.isShown());
+                    if(v.getParent() instanceof View)out.append(" parent=").append(v.getParent().getClass().getSimpleName());
+                    out.append('\n');
+                }
+                if(v instanceof ViewGroup g)for(int n=0;n<g.getChildCount();n++)queue.add(g.getChildAt(n));
+            }
+            if(seen.isEmpty())out.append("未找到匹配视图");
+        }catch(Throwable e){out.append("运行布局不可用  ").append(e.getClass().getSimpleName());}
+        return out.toString();
+    }
+    private void command(){
+        try{
+            if(!initialized)return;
+            String nonce=channel.getString("probe","");
+            if(nonce.length()!=36||nonce.equals(lastProbe))return;
+            Application app=(Application)Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null);
+            if(app==null)return;
+            StringBuilder lines=new StringBuilder();
+            boolean ok=supported&&prefs!=null;
+            for(Map.Entry<String,String> item:hooks.entrySet()){
+                lines.append(item.getKey()).append("  ").append(item.getValue()).append('\n');
+                ok&="就绪".equals(item.getValue());
+            }
+            lines.append("模块版本  ").append(Protocol.VERSION)
+                .append("\n设置通道  ").append(prefs!=null?"可用":"未连接")
+                .append("\n绘制记录  制式=").append(textSeen.get()).append("  箭头=").append(arrowsSeen)
+                .append("  Wi-Fi=").append(wifiSeen.get()).append("  双卡组件=").append(mobileViews.size())
+                .append("\n网络状态  Wi-Fi=").append(wifi).append("  数据=").append(cell).append("  VPN=").append(vpn)
+                .append("\nVPN 系统接口  ").append(watch!=null&&watch.usingController)
+                .append("\n制式模型  ").append(lastType).append("  →  ").append(rat.isEmpty()?"无":rat)
+                .append("\n显示大字  ").append(showLarge()).append("  间距修正峰值 ").append(maxCorrection).append(" px")
+                .append("\n生效设置  hide=").append(hide).append(" large=").append(large)
+                .append(" arrows=").append(arrows).append(" merge=").append(merge);
+            if(!ok||channel.getBoolean("manual",false))lines.append(layout());
+            app.sendBroadcast(new Intent(Protocol.RESPONSE).setPackage(Protocol.APP)
+                .putExtra("probe",nonce).putExtra("ok",ok)
+                .putExtra("version",Protocol.VERSION).putExtra("supported",supported)
+                .putExtra("summary",lines.toString()));
+            lastProbe=nonce;
+        }catch(Throwable e){warn(e);}
+    }
+    private interface Installer {void install(ClassLoader cl)throws Exception;}
+    private void install(String feature,ClassLoader cl,Installer installer){
+        try{installer.install(cl);hooks.put(feature,"就绪");}
+        catch(Throwable e){hooks.put(feature,e.getClass().getSimpleName());warn(e);}
+    }
     private final AtomicBoolean ready=new AtomicBoolean(), textSeen=new AtomicBoolean(), wifiSeen=new AtomicBoolean();
     private volatile boolean hide=true, merge=true, wifi=false, vpn=false, cell=false, arrows=true, large=true;
     private NetworkWatch watch;
@@ -27,7 +99,7 @@ public final class Main extends XposedModule {
     private volatile String lastType="initial";
     private final Set<ViewGroup> mobileViews=Collections.newSetFromMap(new WeakHashMap<>());
     private final Map<View,Integer> originalMargins=new WeakHashMap<>();
-    private final Paint labelPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private KeyMark.Generation labelPaint;
     private int composeId;
     private final Runnable updateMobile=this::updateMobiles;
     private Handler ui;
@@ -110,7 +182,7 @@ public final class Main extends XposedModule {
             Log.i(TAG,"Compose text ready");
             return;
         }
-        Log.w(TAG,"No matched text view");
+        throw new NoSuchMethodException("NetworkTypeText");
     }
     private boolean showLarge(){return large&&cell&&!wifi&&!rat.isEmpty();}
     private void observeRat(Object model){
@@ -121,8 +193,7 @@ public final class Main extends XposedModule {
             String full=type.getClass().getName();
             String name=full.substring(full.lastIndexOf('$')+1);
             lastType=name;
-            String next=name.startsWith("Five")||name.startsWith("NR")||name.startsWith("Tigo5G")?"5G":
-                name.startsWith("Four")||name.startsWith("LTE")?"4G":"";
+            String next=Protocol.label(name);
             if(!rat.equals(next)){
                 rat=next;
                 ui.removeCallbacks(updateMobile);ui.post(updateMobile);
@@ -133,6 +204,7 @@ public final class Main extends XposedModule {
         Class<?> model=Class.forName("com.oplus.systemui.statusbar.pipeline.ui.viewmodel.OplusStackedMobileIconViewModelImpl",false,cl);
         // The ROM uses resource 0 for the "no activity painter" branch.
         hook(model.getDeclaredMethod("getActivityIndicatorIconResId")).intercept(chain->{
+            arrowsSeen=true;
             Object result=chain.proceed();
             boolean blank=arrows;
             if(arrowState!=null)try{blank=Boolean.TRUE.equals(readState.invoke(arrowState));}catch(Throwable ignored){}
@@ -158,7 +230,7 @@ public final class Main extends XposedModule {
         float d=host.getResources().getDisplayMetrics().density;
         // Keep the intrinsic width of the signal drawable. The host measures the
         // label or the inter-icon gap as part of its own slot before positioning.
-        int reserve=showLarge()?Math.round(23f*d):wifi?Math.round(1.5f*d):0;
+        int reserve=showLarge()?Math.round((rat.length()==3?30f:23f)*d):wifi?Math.round(1.5f*d):0;
         if(lp.getMarginEnd()!=base+reserve){
             lp.setMarginEnd(base+reserve);
             content.setLayoutParams(lp);
@@ -220,15 +292,13 @@ public final class Main extends XposedModule {
                 Object result=chain.proceed();
                 try{
                     java.io.PrintWriter out=(java.io.PrintWriter)chain.getArg(0);
-                    out.println("      PuiSignal wifi="+wifi+" cell="+cell+" vpn="+vpn+" merge="+merge+" large="+large+
+                    out.println("      iOSSignal wifi="+wifi+" cell="+cell+" vpn="+vpn+" merge="+merge+" large="+large+
                         " arrows="+arrows+" rat="+rat+" model="+lastType+" show="+showLarge()+
                         " security="+watch.usingController+" gapFixPx="+maxCorrection);
                 }catch(Throwable ignored){}
                 return result;
             });
         }catch(Throwable ignored){}
-        labelPaint.setTypeface(Typeface.create(Typeface.DEFAULT,500,false));
-        labelPaint.setTextAlign(Paint.Align.CENTER);
         hook(type.getDeclaredMethod("dispatchDraw",Canvas.class)).intercept(chain->{
             Object result=chain.proceed();
             try{
@@ -245,12 +315,9 @@ public final class Main extends XposedModule {
                 if(content==null||!content.isShown())return result;
                 float d=host.getResources().getDisplayMetrics().density;
                 float start=content.getRight();
-                if(host.getWidth()-start<20*d)return result;
-                labelPaint.setTextSize(13.1f*d);
-                labelPaint.setColor(tint(host,null));
-                float x=start+13f*d;
-                float y=host.getHeight()*.5f-(labelPaint.ascent()+labelPaint.descent())*.5f;
-                ((Canvas)chain.getArg(0)).drawText(rat,x,y,labelPaint);
+                if(host.getWidth()-start<(rat.length()==3?28f:20f)*d)return result;
+                if(labelPaint==null)labelPaint=new KeyMark.Generation();
+                labelPaint.draw((Canvas)chain.getArg(0),rat,start+4.2f*d,host.getHeight()*.5f,13.1f*d,tint(host,null));
             }catch(Throwable ignored){}
             return result;
         });
@@ -397,17 +464,38 @@ public final class Main extends XposedModule {
         Log.i(TAG,"Wi-Fi corner ready");
     }
     @Override public void onPackageReady(PackageReadyParam p){
-        if(!PKG.equals(p.getPackageName()) || !PKG.equals(Application.getProcessName()) || Build.VERSION.SDK_INT!=37
-                || !"PLZ110".equals(Build.MODEL) || !ready.compareAndSet(false,true))return;
+        if(!PKG.equals(p.getPackageName()) || !PKG.equals(Application.getProcessName()) || !ready.compareAndSet(false,true))return;
         ui=new Handler(Looper.getMainLooper());
+        try{log(Log.INFO,TAG,"SystemUI entry "+Protocol.VERSION+" / API "+Build.VERSION.SDK_INT);}catch(Throwable ignored){}
+        try{
+            channel=getRemotePreferences(Protocol.CHANNEL);
+            lastProbe=channel.getString("probe","");
+            channel.registerOnSharedPreferenceChangeListener(commands);
+        }catch(Throwable e){warn(e);}
+        supported=Build.VERSION.SDK_INT==37&&"PLZ110".equals(Build.MODEL);
+        ClassLoader cl=p.getClassLoader();
+        if(!supported){
+            hooks.put("适配范围","当前机型或 API 未适配，未修改界面");
+            for(String name:new String[]{PKG+".statusbar.pipeline.shared.ui.composable.OplusStackedMobileIconLayoutStrategyKt",
+                    PKG+".statusbar.policy.SecurityControllerImpl",
+                    "com.oplus.systemui.statusbar.phone.signal.widget.OplusModernStatusBarWifiView",
+                    "com.oplus.systemui.statusbar.pipeline.ui.viewmodel.OplusStackedMobileIconViewModelImpl"}){
+                try{Class.forName(name,false,cl);hooks.put(name,"存在");}catch(Throwable e){hooks.put(name,e.getClass().getSimpleName());}
+            }
+            initialized=true;
+            return;
+        }
         watch=new NetworkWatch(ui,this::networkChanged);
         try{prefs=getRemotePreferences("icons");prefs.registerOnSharedPreferenceChangeListener(listener);refresh();}catch(Throwable e){warn(e);}
-        ClassLoader cl=p.getClassLoader();
-        try{setupText(cl);}catch(Throwable e){warn(e);}
-        try{setupArrows(cl);}catch(Throwable e){warn(e);}
-        try{setupSecurity(cl);}catch(Throwable e){warn(e);}
-        try{setupWifi(cl);setupVpn(cl);}catch(Throwable e){warn(e);}
-        try{setupMobile(cl);}catch(Throwable e){warn(e);}
+        install("制式文字",cl,this::setupText);
+        install("流量箭头",cl,this::setupArrows);
+        install("VPN 状态",cl,this::setupSecurity);
+        install("Wi-Fi 角标",cl,this::setupWifi);
+        if(wifiSeen.get()||visibleState!=null)install("VPN 图标",cl,this::setupVpn);
+        install("双卡信号",cl,this::setupMobile);
+        if(getRat==null||state==null||arrowState==null)hooks.put("制式或响应式开关","接口不完整");
+        initialized=true;
+        try{log(Log.INFO,TAG,"Ready "+hooks.toString());}catch(Throwable ignored){}
     }
 }
 

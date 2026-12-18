@@ -1,4 +1,5 @@
 <resources>
- <string name="title">PUI 信号助手</string>
- <string name="about">隐藏双卡网络制式文字，将 VPN 钥匙合并到 Wi-Fi。仅作用于 PLZ110 的系统界面。</string>
+ <string name="title">iOS 信号助手</string>
+ <string name="about">自定义双卡制式、流量箭头和 Wi-Fi 角标。仅作用于系统界面。</string>
+ <color name="icon_bg">#0C6654</color>
 </resources>

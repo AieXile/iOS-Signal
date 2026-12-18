@@ -1,0 +1,161 @@
+package cn.aiexile.pui.networktext;
+
+import android.content.*;
+import android.content.pm.*;
+import android.content.res.Resources;
+import java.io.*;
+import java.util.*;
+import java.util.zip.*;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+
+/** Read-only inspection of the installed SystemUI, never load any of its code. */
+final class Survey {
+    private static final ExecutorService job=Executors.newSingleThreadExecutor();
+    static void inspect(Context ctx,SharedPreferences local,String base,Runnable onReady){
+        Context app=ctx.getApplicationContext();
+        job.execute(()->{
+            String result;
+            try{result=collect(app);}
+            catch(Exception e){result="扫描受限  "+e.getClass().getSimpleName();}
+            if(base.equals(local.getString("report",""))){
+                local.edit().putString("survey",result).apply();
+                onReady.run();
+            }
+        });
+    }
+    private static List<String> paths(Context ctx)throws Exception{
+        ApplicationInfo info=ctx.getPackageManager().getApplicationInfo(Protocol.SYSTEM,0);
+        if((info.flags&ApplicationInfo.FLAG_SYSTEM)==0)throw new SecurityException();
+        List<String> paths=new ArrayList<>();paths.add(info.publicSourceDir);
+        if(info.splitPublicSourceDirs!=null)Collections.addAll(paths,info.splitPublicSourceDirs);
+        return paths;
+    }
+    static String size(Context ctx){
+        try{
+            long bytes=0;
+            for(String file:paths(ctx))bytes+=new File(file).length();
+            return String.format(Locale.ROOT,"约 %.1f MB",bytes/1048576.0);
+        }catch(Exception e){return "容量未知";}
+    }
+    static void archive(Context ctx,String report,OutputStream stream)throws Exception{
+        try(ZipOutputStream zip=new ZipOutputStream(stream)){
+            zip.setLevel(1);
+            zip.putNextEntry(new ZipEntry("report.txt"));zip.write(report.getBytes(StandardCharsets.UTF_8));zip.closeEntry();
+            int index=0;
+            for(String path:paths(ctx)){
+                try(FileInputStream in=new FileInputStream(path)){
+                    zip.putNextEntry(new ZipEntry(index==0?"SystemUI.apk":"SystemUI-split-"+index+".apk"));
+                    byte[] buffer=new byte[65536];
+                    for(int n;(n=in.read(buffer))!=-1;)zip.write(buffer,0,n);
+                    zip.closeEntry();index++;
+                }
+            }
+        }
+    }
+    private static String collect(Context ctx)throws Exception{
+        StringBuilder log=new StringBuilder("系统界面静态扫描 · com.android.systemui\n");
+        try{
+            Resources r=ctx.getPackageManager().getResourcesForApplication(Protocol.SYSTEM);
+            for(String id:new String[]{"wifi_signal","wifi_combo","wifi_group","wifi_inout","wifi_in","wifi_out",
+                    "mobile_signal","mobile_group","mobile_type","mobile_in","mobile_out","mobile_inout","inout_container",
+                    "compose_view","status_bar_dot","statusIcons","system_icons","status_bar","mobile_combo"}){
+                int value=r.getIdentifier(id,"id",Protocol.SYSTEM);
+                log.append(id).append(value==0?"  未找到":"  0x"+Integer.toHexString(value)).append('\n');
+            }
+        }catch(Exception e){log.append("资源不可用  ").append(e.getClass().getSimpleName()).append('\n');}
+        SortedMap<String,String> found=new TreeMap<>();
+        Set<String> models=new TreeSet<>();
+        int i=0;
+        for(String path:paths(ctx)){
+            try(ZipFile apk=new ZipFile(path)){
+                log.append("\nAPK ").append(i++).append("  ").append(new File(path).length()).append(" bytes\n");
+                Enumeration<? extends ZipEntry> all=apk.entries();
+                while(all.hasMoreElements()){
+                    ZipEntry e=all.nextElement();
+                    if(!e.getName().matches("classes[0-9]*\\.dex"))continue;
+                    log.append(e.getName()).append(" CRC32 ").append(Long.toHexString(e.getCrc())).append('\n');
+                    long size=e.getSize();
+                    if(size<112||size>32L*1024*1024||size>Runtime.getRuntime().maxMemory()/4){log.append("超出扫描限制\n");continue;}
+                    try(DataInputStream in=new DataInputStream(apk.getInputStream(e))){
+                        byte[] bytes=new byte[(int)size];in.readFully(bytes);
+                        new Dex(bytes).index(found,models);
+                    }catch(Exception ex){log.append("读取失败  ").append(ex.getClass().getSimpleName()).append('\n');}
+                }
+            }catch(IOException e){log.append("无法读取系统 APK  ").append(e.getClass().getSimpleName()).append('\n');}
+        }
+        log.append("\n制式模型\n").append(models.isEmpty()?"无命名匹配":String.join(", ",models));
+        log.append("\n\n候选类与方法 · DEX 签名\n");
+        if(found.isEmpty())log.append("未匹配，可能已混淆或使用独立插件。可导出适配包进一步检查。");
+        for(String line:found.values()){
+            if(log.length()+line.length()>24576){log.append("已截断，更多细节见适配包。");break;}
+            log.append(line);
+        }
+        return log.toString();
+    }
+    static final class Dex {
+        final byte[] b;
+        final int strings,types,protos,methods,classes;
+        Dex(byte[] b)throws IOException{
+            this.b=b;
+            if(b.length<112||b[0]!='d'||b[1]!='e'||b[2]!='x'||b[3]!=10||u(40)!=0x12345678)throw new IOException();
+            strings=u(60);types=u(68);protos=u(76);methods=u(92);classes=u(100);
+        }
+        int h(int p){return (b[p]&255)|((b[p+1]&255)<<8);}
+        int u(int p){return h(p)|(h(p+2)<<16);}
+        String str(int id){
+            int start=u(strings+4*id);
+            while(b[start++]<0){}
+            int end=start;
+            while(b[end]!=0&&end-start<320)end++;
+            return new String(b,start,end-start,StandardCharsets.UTF_8);
+        }
+        String type(int n){return str(u(types+n*4));}
+        int rank(String name){
+            if(name.contains("$")||!name.contains("systemui"))return 9;
+            String k=name.substring(name.lastIndexOf('/')+1);
+            if(k.equals("StatusBarIconView;")||k.equals("StatIconView;")||k.equals("SecurityControllerImpl;")
+                ||k.equals("ModernStatusBarView;")||k.equals("OplusModernStatusBarWifiView;")
+                ||k.equals("OplusStackedMobileIconLayoutStrategyKt;")||k.equals("OplusStackedMobileIconViewModelImpl;")
+                ||k.equals("OplusSingleBindableStatusBarComposeIconView;")||k.equals("OplusNetworkTypeTextModel;"))return 0;
+            if(k.contains("MobileIconLayout")||k.contains("MobileIconViewModel")||k.contains("NetworkTypeText")
+                    ||k.contains("StatusBarWifi")||k.contains("StatusBarMobile")||k.contains("VpnIcon")
+                    ||k.contains("StatusIconContainer")||k.contains("WifiIconView")||k.contains("StackedMobileIcon"))return 1;
+            if(k.contains("SignalCluster")||k.contains("MobileSignal")||k.contains("WifiView")||k.contains("SecurityController")
+                ||k.contains("MobileIcon")||k.contains("StatusBarSignal")||k.contains("VpnController"))return 2;
+            return 9;
+        }
+        void index(Map<String,String> found,Set<String> models){
+            Map<Integer,StringBuilder> candidates=new HashMap<>();
+            Map<Integer,String> keys=new HashMap<>();
+            for(int n=0;n<u(96);n++){
+                int c=classes+32*n,idx=u(c);String name=type(idx);
+                if(name.contains("/OplusNetworkTypeText$")&&models.size()<64)models.add(name.substring(name.lastIndexOf('$')+1,name.length()-1));
+                int rank=rank(name);
+                if(rank==9||candidates.size()>350)continue;
+                keys.put(idx,rank+name);
+                StringBuilder line=new StringBuilder(name).append(" extends ").append(u(c+8)==-1?"-":type(u(c+8))).append('\n');
+                candidates.put(idx,line);
+            }
+            for(int n=0;n<u(88);n++){
+                int m=methods+8*n;
+                StringBuilder line=candidates.get(h(m));
+                if(line==null||line.length()>3200)continue;
+                String name=str(u(m+4));
+                if(name.contains("$")||name.startsWith("<"))continue;
+                String k=name.toLowerCase(Locale.ROOT);
+                if(!(k.contains("networktype")||k.contains("activity")||k.contains("vpn")||k.contains("tint")
+                    ||k.contains("signalicon")||k.contains("visible")||k.contains("iconres")||k.contains("arrow")
+                    ||k.contains("inout")||k.contains("onmeasure")||k.contains("ondark")||k.contains("transx")
+                    ||k.equals("firecallbacks")||k.equals("ondraw")||k.equals("dispatchdraw")||k.equals("getslot")
+                    ||k.equals("setdecorcolor")||k.equals("onlayout")||k.equals("getname")||k.equals("getslotname")))continue;
+                int proto=protos+12*h(m+2),params=u(proto+8);
+                line.append("  ").append(name).append('(');
+                if(params!=0)for(int j=0;j<Math.min(40,u(params));j++)line.append(type(h(params+4+2*j)));
+                line.append(')').append(type(u(proto+4))).append('\n');
+            }
+            for(int idx:candidates.keySet())found.put(keys.get(idx),candidates.get(idx).toString());
+        }
+    }
+}

@@ -19,9 +19,9 @@ foreach($lib in 'api','service','interface'){
 }
 $classes="build/classes-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Force $classes,dex | Out-Null
-javac -encoding UTF-8 --release 17 -cp "build/api/classes.jar;build/service/classes.jar;build/interface/classes.jar;$android" -d $classes Main.java Panel.java KeyMark.java NetworkWatch.java
+javac -encoding UTF-8 --release 17 -cp "build/api/classes.jar;build/service/classes.jar;build/interface/classes.jar;$android" -d $classes Main.java Panel.java KeyMark.java NetworkWatch.java Details.java Screen.java Protocol.java Survey.java
 jar cf code.jar -C $classes .
-d8.bat --min-api 36 --lib $android --classpath build/api/classes.jar --output dex code.jar build/service/classes.jar build/interface/classes.jar
+d8.bat --min-api 33 --lib $android --classpath build/api/classes.jar --output dex code.jar build/service/classes.jar build/interface/classes.jar
 aapt2 compile --dir res -o resources.zip
 aapt2 link -I "$android" --manifest AndroidManifest.xml -o shell.apk resources.zip
 $zip=[IO.Compression.ZipFile]::Open("$pwd/shell.apk",[IO.Compression.ZipArchiveMode]::Update)
@@ -34,7 +34,7 @@ if(!$env:PUI_KEYSTORE){
     Write-Host "Unsigned APK: $pwd/aligned.apk"
     return
 }
-$out="build/PUI-Signal-2.6.apk"
+$out="build/iOS-Signal-2.7.apk"
 $passArgs=@()
 if($env:PUI_PASSWORD_FILE){$passArgs=@('--ks-pass',"file:$env:PUI_PASSWORD_FILE")}
 apksigner.bat sign --ks $env:PUI_KEYSTORE @passArgs --v4-signing-enabled false --out $out aligned.apk
