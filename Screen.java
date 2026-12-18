@@ -13,11 +13,12 @@ import java.text.SimpleDateFormat;
 
 abstract class Screen extends Activity {
     static volatile XposedService service;
+    static volatile int matched=-1;
     private static WeakReference<Screen> active=new WeakReference<>(null);
     private static boolean attached;
     private static final XposedServiceHelper.OnServiceListener sink=new XposedServiceHelper.OnServiceListener(){
         public void onServiceBind(XposedService s){service=s;notifyScreen();}
-        public void onServiceDied(XposedService s){if(service==s)service=null;notifyScreen();}
+        public void onServiceDied(XposedService s){if(service==s){service=null;matched=-1;}notifyScreen();}
         private void notifyScreen(){
             Screen a=active.get();
             if(a!=null)a.main.post(()->{if(a.visible){a.refreshPage();a.scheduleCheck();}});
@@ -77,12 +78,14 @@ abstract class Screen extends Activity {
                 if(summary==null||summary.length()>12500)return;
                 pending="";main.removeCallbacks(timeout);
                 boolean version=Protocol.VERSION.equals(i.getStringExtra("version"));
-                boolean ok=i.getBooleanExtra("ok",false)&&version;
-                finishProbe(ok,version?(ok?"系统界面已响应":"存在未加载的功能，请查看下方详情"):"系统界面仍在运行旧版本",summary);
+                matched=version?i.getIntExtra("features",0)&Match.ALL:-1;
+                boolean ok=matched==Match.ALL&&i.getBooleanExtra("ok",false);
+                finishProbe(ok,version?Match.status(matched):"系统界面仍在运行旧版本",summary);
             }catch(Throwable error){failed("无法读取模块响应");}
         }
     };
     private void failed(String why){
+        matched=-1;
         pending="";main.removeCallbacks(timeout);
         finishProbe(false,why,"");
     }
@@ -141,7 +144,7 @@ abstract class Screen extends Activity {
     String androidVersion(){return "Android "+Build.VERSION.RELEASE+" · API "+Build.VERSION.SDK_INT;}
     String environment(){
         return device()+"  "+Build.DEVICE+"\n"+androidVersion()+"\n系统版本  "+Build.DISPLAY+"\n系统界面  "+systemVersion()+
-            "\n适配检查  "+(Build.VERSION.SDK_INT==37&&"PLZ110".equals(Build.MODEL)?"机型及 API 匹配":"尚未适配此机型或 API，界面修改已停用")+
+            "\n适配检查  "+(matched<0?"尚未取得接口匹配结果":Match.status(matched))+
             "\n框架  "+framework()+"\n安全补丁  "+Build.VERSION.SECURITY_PATCH+"\n显示密度  "+getResources().getDisplayMetrics().densityDpi+" dpi";
     }
     String settings(){

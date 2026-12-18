@@ -2,7 +2,7 @@ package cn.aiexile.iossignal;
 
 final class Protocol {
     static final String APP="cn.aiexile.iossignal", SYSTEM="com.android.systemui",
-        RESPONSE=APP+".DIAGNOSTIC", CHANNEL="assistant_status", VERSION="2.8";
+        RESPONSE=APP+".DIAGNOSTIC", CHANNEL="assistant_status", VERSION="2.9";
     static String label(String name){
         return switch(name){
             case "FourGPlus","LTEPlus","FourDotFiveGPlus" -> "4G+";

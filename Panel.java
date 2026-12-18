@@ -15,6 +15,13 @@ public final class Panel extends Screen {
     Preview preview;
     boolean loading;
     SharedPreferences prefs;
+    private void bind(Switch control,int feature,String key,boolean scoped){
+        boolean available=matched<0||(matched&feature)!=0;
+        control.setEnabled(scoped&&available);
+        control.setChecked(available&&(prefs==null||prefs.getBoolean(key,true)));
+        control.setAlpha(available?1f:.4f);
+        control.setStateDescription(available?null:"当前系统接口未匹配");
+    }
     private Switch row(LinearLayout host,String title,String detail,String key){
         LinearLayout l=stack(true);l.setGravity(Gravity.CENTER_VERTICAL);l.setPadding(dp(17),dp(13),dp(15),dp(13));
         l.setBackground(round(card,21));
@@ -37,22 +44,28 @@ public final class Panel extends Screen {
         try{
             XposedService s=service; prefs=s==null?null:s.getRemotePreferences("icons");
             boolean ok=prefs!=null;
-            hide.setEnabled(ok);merge.setEnabled(ok);arrows.setEnabled(ok);large.setEnabled(ok);
-            arrows.setChecked(!ok||prefs.getBoolean("arrows",true));
-            large.setChecked(!ok||prefs.getBoolean("large",true));
-            hide.setChecked(!ok||prefs.getBoolean("hide",true));merge.setChecked(!ok||prefs.getBoolean("merge",true));
             boolean scoped=ok&&s.getScope().contains("com.android.systemui");
+            bind(hide,Match.TEXT,"hide",scoped);
+            bind(large,Match.LARGE,"large",scoped);
+            bind(arrows,Match.ARROWS,"arrows",scoped);
+            bind(merge,Match.VPN,"merge",scoped);
             status.setText(!ok?"请在 LSPosed 启用本模块":scoped?"已连接 LSPosed  ·  系统界面":"请在 LSPosed 勾选「系统界面」");
             status.setTextColor(scoped?green:night?0xffffc585:0xffa2550c);
+            if(scoped&&matched>=0){
+                status.setText(matched==Match.ALL?"系统界面已连接  ·  接口匹配 4/4":
+                    "接口匹配 "+Integer.bitCount(matched)+"/4  ·  查看未适配项");
+                if(matched!=Match.ALL)status.setTextColor(night?0xffffc585:0xffa2550c);
+            }
             preview.invalidate();
         }catch(Throwable t){status.setText("请检查 LSPosed 服务");}finally{loading=false;}
     }
     @Override void refreshPage(){load();}
     @Override void onResult(boolean ok,String message){
-        if(!ok){
+        load();
+        if(!ok&&matched<0){
             status.setText("检测到异常  ·  查看诊断");
             status.setTextColor(night?0xffffc585:0xffa2550c);
-        }else load();
+        }
     }
     @Override protected void onCreate(Bundle saved){
         super.onCreate(saved);
