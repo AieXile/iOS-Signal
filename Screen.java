@@ -14,6 +14,9 @@ import java.text.SimpleDateFormat;
 abstract class Screen extends Activity {
     static volatile XposedService service;
     static volatile int matched=-1;
+    static volatile boolean runningStyle;
+    static volatile boolean textReached;
+    static volatile String styleStatus="";
     private static WeakReference<Screen> active=new WeakReference<>(null);
     private static boolean attached;
     private static final XposedServiceHelper.OnServiceListener sink=new XposedServiceHelper.OnServiceListener(){
@@ -79,8 +82,13 @@ abstract class Screen extends Activity {
                 pending="";main.removeCallbacks(timeout);
                 boolean version=Protocol.VERSION.equals(i.getStringExtra("version"));
                 matched=version?i.getIntExtra("features",0)&Match.ALL:-1;
+                runningStyle=i.getBooleanExtra("style",false);
+                textReached=version&&i.getBooleanExtra("textReached",false);
+                styleStatus=version?i.getStringExtra("styleStatus"):"";
                 boolean ok=matched==Match.ALL&&i.getBooleanExtra("ok",false);
-                finishProbe(ok,version?Match.status(matched):"系统界面仍在运行旧版本",summary);
+                String result=version?Match.status(matched):"系统界面仍在运行旧版本";
+                if(version&&!i.getBooleanExtra("styleOk",false))result+=" · "+styleStatus;
+                finishProbe(ok,result,summary);
             }catch(Throwable error){failed("无法读取模块响应");}
         }
     };
@@ -113,7 +121,7 @@ abstract class Screen extends Activity {
         if(task==MANUAL||(!ok&&autoEnabled()&&(local.getString("report","").isEmpty()
                 ||!result.equals(local.getString("result",""))||System.currentTimeMillis()-local.getLong("last",0)>120000))){
             String time=new SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.CHINA).format(new Date());
-            String report="iOS 信号助手 "+Protocol.VERSION+" · "+(task==MANUAL?"手动收集":"自动诊断")+"\n"+time+
+            String report=getString(R.string.title)+" "+Protocol.VERSION+" · "+(task==MANUAL?"手动收集":"自动诊断")+"\n"+time+
                 "\n\n检查结果\n"+result+"\n\n运行环境\n"+environment()+"\n\n模块设置\n"+settings()+
                 (details.isEmpty()?"":"\n\n系统界面反馈\n"+details);
             local.edit().putString("report",report).putString("stamp",time).putString("result",result)
@@ -152,7 +160,7 @@ abstract class Screen extends Activity {
             XposedService s=service;if(s==null)return "框架未连接，无法读取";
             String scope=s.getScope().contains(Protocol.SYSTEM)?"已勾选":"未勾选";
             SharedPreferences p=s.getRemotePreferences("icons");
-            return "系统界面  "+scope+"\n小字隐藏="+p.getBoolean("hide",true)+"  制式大字="+p.getBoolean("large",true)
+            return "系统界面  "+scope+"\n内置图标="+p.getBoolean("style",true)+"\n小字隐藏="+p.getBoolean("hide",true)+"  制式大字="+p.getBoolean("large",true)
                 +"\n箭头隐藏="+p.getBoolean("arrows",true)+"  VPN 合并="+p.getBoolean("merge",true)
                 +"\n充电图标="+(p.getBoolean("inside",false)?"内置":"外置");
         }catch(Throwable e){return "读取失败 · "+e.getClass().getSimpleName();}
@@ -188,6 +196,46 @@ abstract class Screen extends Activity {
         confirm("重启作用域？","使用 Root 仅重启系统界面。状态栏、导航栏和锁屏会短暂刷新，手机不会重启。","重启系统界面",this::rootRestart);
     }
     void open(boolean collect){startActivity(new Intent(this,Details.class).putExtra("collect",collect));}
+    private static boolean checkingRelease,manualRelease;
+    void checkRelease(boolean manual){
+        if(manual){
+            manualRelease=true;
+            toast("正在检查 GitHub 最新版本…");
+        }else{
+            long elapsed=System.currentTimeMillis()-local.getLong("releaseChecked",0);
+            if(elapsed>=0&&elapsed<6*60*60*1000L)return;
+        }
+        if(checkingRelease)return;
+        checkingRelease=true;
+        new Thread(()->{
+            Releases result=Releases.latest();
+            // The user may move from the home screen to About during the request.
+            new Handler(Looper.getMainLooper()).post(()->{
+                boolean requested=manualRelease;
+                checkingRelease=manualRelease=false;
+                Screen page=active.get();
+                if(page!=null&&page.visible&&!page.isFinishing()&&!page.isDestroyed())
+                    page.showRelease(result,requested);
+            });
+        },"ReleaseCheck").start();
+    }
+    private void showRelease(Releases result,boolean manual){
+        if(result.error!=null){
+            if(manual)toast(result.error);
+            return;
+        }
+        local.edit().putLong("releaseChecked",System.currentTimeMillis()).apply();
+        if(!result.newerThan(Protocol.VERSION)){
+            if(manual)toast("暂无新版本 · 当前版本 v"+Protocol.VERSION);
+            return;
+        }
+        confirm("发现新版本 v"+result.version,
+            "当前版本 v"+Protocol.VERSION+"。"+(result.apk?"将从 GitHub 下载 APK，安装后请重启系统界面。":"请前往 GitHub 查看发布详情和可用的安装包。"),
+            result.apk?"下载 APK":"查看发布页",()->{
+                try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(result.url)));}
+                catch(ActivityNotFoundException|SecurityException e){toast("无法打开链接，请检查浏览器设置");}
+            });
+    }
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
@@ -202,6 +250,7 @@ abstract class Screen extends Activity {
         super.onResume();visible=true;active=new WeakReference<>(this);
         registerReceiver(receiver,new IntentFilter(Protocol.RESPONSE),Context.RECEIVER_EXPORTED);
         refreshPage();scheduleCheck();
+        if(this instanceof Panel)checkRelease(false);
     }
     @Override protected void onPause(){
         visible=false;pending="";mode=AUTO;main.removeCallbacksAndMessages(null);

@@ -10,8 +10,8 @@ import android.widget.*;
 import io.github.libxposed.service.*;
 
 public final class Panel extends Screen {
-    Switch hide,merge,arrows,large,inside;
-    TextView status;
+    Switch hide,merge,arrows,large,inside,style;
+    TextView status,styleNote;
     Preview preview;
     boolean loading;
     SharedPreferences prefs;
@@ -34,10 +34,21 @@ public final class Panel extends Screen {
         l.addView(b);l.setOnClickListener(v->{if(b.isEnabled())b.toggle();});
         b.setOnCheckedChangeListener((v,on)->{
             if(loading||prefs==null)return;
-            try{prefs.edit().putBoolean(key,on).apply();preview.invalidate();}
+            try{
+                prefs.edit().putBoolean(key,on).apply();
+                if(b==style)updateStyleNote();
+                preview.invalidate();
+            }
             catch(Throwable e){Toast.makeText(this,"未保存，请检查 LSPosed 连接",Toast.LENGTH_SHORT).show();load();}
         });
         add(host,l,-1,9);return b;
+    }
+    private void updateStyleNote(){
+        boolean known=matched>=0&&prefs!=null;
+        boolean pending=known&&style.isChecked()!=runningStyle;
+        styleNote.setText(pending?"设置已保存，重启系统界面后生效。":
+            known?styleStatus:"图标样式在重新加载系统界面后生效。");
+        styleNote.setTextColor(pending?(night?0xffffc585:0xffa2550c):sub);
     }
     private void load(){
         if(status==null||isDestroyed())return;
@@ -46,6 +57,9 @@ public final class Panel extends Screen {
             XposedService s=service; prefs=s==null?null:s.getRemotePreferences("icons");
             boolean ok=prefs!=null;
             boolean scoped=ok&&s.getScope().contains("com.android.systemui");
+            style.setEnabled(scoped);
+            style.setChecked(!ok||prefs.getBoolean("style",true));
+            updateStyleNote();
             bind(hide,Match.TEXT,"hide",scoped);
             bind(large,Match.LARGE,"large",scoped);
             bind(arrows,Match.ARROWS,"arrows",scoped);
@@ -54,7 +68,7 @@ public final class Panel extends Screen {
             status.setText(!ok?"请在 LSPosed 启用本模块":scoped?"已连接 LSPosed  ·  系统界面":"请在 LSPosed 勾选「系统界面」");
             status.setTextColor(scoped?green:night?0xffffc585:0xffa2550c);
             if(scoped&&matched>=0){
-                status.setText(matched==Match.ALL?Match.status(matched):
+                status.setText(matched==Match.ALL?(textReached?Match.status(matched):"接口匹配 5/5 · 暂未检测到制式绘制"):
                     "接口匹配 "+Integer.bitCount(matched)+"/"+Match.COUNT+"  ·  查看未适配项");
                 if(matched!=Match.ALL)status.setTextColor(night?0xffffc585:0xffa2550c);
             }
@@ -78,23 +92,25 @@ public final class Panel extends Screen {
         status=label("",14,green,true);add(l,status,-1,6);status.setOnClickListener(v->open(true));
         LinearLayout sheet=stack(false);sheet.setPadding(dp(20),dp(18),dp(20),dp(12));sheet.setBackground(round(0xff102c26,25));
         String[] samples={"Wi-Fi + VPN","Wi-Fi","移动数据 · 5G","移动数据 · 4G","Wi-Fi + 移动数据","移动数据 · 4G+","移动数据 · 5G+","移动数据 · 5GA"};
-        TextView sample=label("模拟预览  ·  "+samples[0],13,0xffa9d5c6,false);
+        TextView sample=label("内置图标预览  ·  "+samples[0],13,0xffa9d5c6,false);
         add(sheet,sample,-1,0);
         preview=new Preview();add(sheet,preview,70,3);add(l,sheet,-1,17);
         TextView hint=label("轻触切换网络场景   1 / 8",12,0xffa9d5c6,false);
         hint.setGravity(Gravity.CENTER);add(sheet,hint,-1,0);
         sheet.setOnClickListener(v->{
             preview.scene=(preview.scene+1)%samples.length;
-            sample.setText("模拟预览  ·  "+samples[preview.scene]);
+            sample.setText("内置图标预览  ·  "+samples[preview.scene]);
             hint.setText("轻触切换网络场景   "+(preview.scene+1)+" / "+samples.length);
             preview.invalidate();
         });
+        style=row(l,"iOS 27 内置图标","替换信号、Wi-Fi、横向电池和充电闪电。切换后需重启系统界面。","style");
+        styleNote=label("",13,sub,false);add(l,styleNote,-1,7);
         inside=row(l,"充电图标内置","横向电池内显示百分比时，开启后闪电移到数字右侧，关闭后回到电池外。","inside");
-        hide=row(l,"隐藏左上角小字","隐藏信号格左上角的 4G / 5G。","hide");
+        hide=row(l,"隐藏信号角标","隐藏单排和双卡信号的 4G、5G 小字及漫游 R。","hide");
         large=row(l,"纯流量时显示大号制式","在信号右侧显示 4G、5G 和增强制式，自动收起小字。","large");
         arrows=row(l,"隐藏流量上下箭头","隐藏移动信号的收发指示。","arrows");
         merge=row(l,"VPN 合并到 Wi-Fi","钥匙随 Wi-Fi 图标变色。未连 Wi-Fi 时不显示 VPN 标记。","merge");
-        TextView foot=label("首次启用后需重新加载系统界面。开关只改变图标显示，不会连接或断开网络。",13,sub,false);foot.setLineSpacing(dp(3),1);
+        TextView foot=label("无需另装 KSU 状态栏模块。若已安装，请停用旧模块，避免重复覆盖。建议在系统设置中选择横向电池和电池内百分比。",13,sub,false);foot.setLineSpacing(dp(3),1);
         add(l,foot,-1,20);
         load();
     }
@@ -103,23 +119,21 @@ public final class Panel extends Screen {
         final KeyMark.Generation generation=new KeyMark.Generation();
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG); final KeyMark mark=new KeyMark();
         final ChargeMark bolt=new ChargeMark();
-        final Drawable glyph=loadBolt();
-        private Drawable loadBolt(){
-            try{
-                Resources r=getPackageManager().getResourcesForApplication(Protocol.SYSTEM);
-                int id=r.getIdentifier("stat_charge_normal","drawable",Protocol.SYSTEM);
-                return id==0?null:ChargeMark.load(r,id,null);
-            }catch(Exception ignored){return null;}
+        final Drawable bars=icon(R.drawable.stat_signal_lte_signal_stacked_primary_4);
+        final Drawable dots=icon(R.drawable.stat_signal_lte_signal_stacked_secondary_4);
+        final Drawable wifi=icon(R.drawable.stat_signal_wifi_signal_4_os17);
+        final Drawable body=icon(R.drawable.stat_battery_horizontal_bg);
+        final Drawable glyph=icon(R.drawable.stat_charge_normal);
+        private Drawable icon(int id){
+            return ChargeMark.load(getResources(),id,null);
         }
         final RectF batteryRect=new RectF(0,-7.4f,29.4f,7.4f);
         private void battery(Canvas c,float left){
             int save=c.save();
             c.translate(left,0);
-            paint.setStyle(Paint.Style.FILL);paint.setColor(0xff647a74);
-            c.drawRoundRect(0,-7.4f,26.5f,7.4f,5,5,paint);
-            c.drawRoundRect(27.5f,-2.45f,29.4f,2.45f,1,1,paint);
+            body.setTint(0xff647a74);ChargeMark.draw(c,body,14.7f,0,16);
             int clip=c.save();c.clipRect(0,-8,18.2f,8);
-            paint.setColor(0xff32b956);c.drawRoundRect(0,-7.4f,26.5f,7.4f,5,5,paint);
+            body.setTint(0xff32b956);ChargeMark.draw(c,body,14.7f,0,16);
             c.restoreToCount(clip);
             paint.setColor(Color.WHITE);paint.setTextSize(12.4f);paint.setTypeface(Typeface.DEFAULT_BOLD);
             if(!inside.isChecked()||!bolt.inline(c,batteryRect,"67",paint,glyph)){
@@ -142,7 +156,8 @@ public final class Panel extends Screen {
             c.translate(-(end+6+(inside.isChecked()?29.4f:41.5f)+(showArrows?6:0)+(separate?16:0)-(h?0:4))*.5f,0);
             if(separate){mark.draw(c,h?5:2,0,1.12f,Color.WHITE);c.translate(16,0);}
             paint.setColor(Color.WHITE);paint.setStyle(Paint.Style.FILL);
-            for(int i=0;i<4;i++){float x=i*5.9f; c.drawRoundRect(x,-3.4f-1.35f*i,x+3.85f,1.6f,2,2,paint);c.drawCircle(x+1.925f,5.55f,1.925f,paint);}
+            ChargeMark.draw(c,bars,11,0,18);
+            ChargeMark.draw(c,dots,11,0,18);
             if(!h){
                 paint.setTextSize(7.1f);paint.setTypeface(Typeface.create("sans-serif-black",Typeface.NORMAL));
                 paint.setTextScaleX(8.8f/paint.measureText(gen));
@@ -161,9 +176,7 @@ public final class Panel extends Screen {
                 return;
             }
             c.translate(37.5f,0);
-            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2.65f);paint.setStrokeCap(Paint.Cap.ROUND);
-            c.drawArc(-12.5f,-6.4f,12.5f,18.6f,226,88,false,paint);c.drawArc(-7.35f,-1.25f,7.35f,13.45f,226,88,false,paint);
-            paint.setStyle(Paint.Style.FILL); c.drawArc(-3.35f,3,3.35f,9.7f,222,96,true,paint);
+            ChargeMark.draw(c,wifi,1,0,17);
             if(m&&demoVpn)mark.draw(c,8,3.45f,1.15f,Color.WHITE);
         }
     }

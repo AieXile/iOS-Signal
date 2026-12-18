@@ -2,7 +2,7 @@ package cn.aiexile.iossignal;
 
 final class Protocol {
     static final String APP="cn.aiexile.iossignal", SYSTEM="com.android.systemui",
-        RESPONSE=APP+".DIAGNOSTIC", CHANNEL="assistant_status", VERSION="3.5";
+        RESPONSE=APP+".DIAGNOSTIC", CHANNEL="assistant_status", VERSION="4.1.1";
     static float ease(long elapsed,long duration){
         float t=Math.max(0f,Math.min(1f,(float)elapsed/duration));
         return t*t*(3f-2f*t);
@@ -41,6 +41,18 @@ final class Protocol {
     static float digitScale(float w,float h,float tw,float th,float iconWidth){
         if(!(w>h&&h>0&&tw>0&&th>0&&iconWidth>0))return 0;
         return Math.max(0,Math.min(1f,Math.min((w-h*.27f-iconWidth)/tw,h*.59f/th)));
+    }
+    static String visibleLabel(CharSequence text){
+        if(text==null||text.length()>16)return "";
+        String s=text.toString().trim().replace(" ","").replace("\u200b","").toUpperCase(java.util.Locale.ROOT);
+        return switch(s){
+            case "4G","4G+","5G","5G+","5GA" -> s;
+            case "LTE" -> "4G";
+            case "LTE+" -> "4G+";
+            case "5G-A" -> "5GA";
+            case "5G++" -> "5G+";
+            default -> "";
+        };
     }
     static String label(String name){
         return switch(name){

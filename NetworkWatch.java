@@ -54,7 +54,7 @@ final class NetworkWatch {
         cm=app.getSystemService(ConnectivityManager.class);
         if(cm==null)return;
         power=app.getSystemService(PowerManager.class);
-        HandlerThread thread=new HandlerThread("iOSSignal-net",android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        HandlerThread thread=new HandlerThread("iOS27StatusBar-net",android.os.Process.THREAD_PRIORITY_BACKGROUND);
         thread.start();
         worker=new Handler(thread.getLooper());
         worker.post(()->{

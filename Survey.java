@@ -60,6 +60,7 @@ final class Survey {
             Resources r=ctx.getPackageManager().getResourcesForApplication(Protocol.SYSTEM);
             for(String id:new String[]{"wifi_signal","wifi_combo","wifi_group","wifi_inout","wifi_in","wifi_out",
                     "mobile_signal","mobile_group","mobile_type","mobile_in","mobile_out","mobile_inout","inout_container",
+                    "mobile_type_text","mobile_type_image","mobile_roaming_text","mobile_roaming_large","data_inout",
                     "compose_view","status_bar_dot","statusIcons","system_icons","status_bar","mobile_combo",
                     "battery_icon_view","battery_charge_icon"}){
                 int value=r.getIdentifier(id,"id",Protocol.SYSTEM);
@@ -114,13 +115,14 @@ final class Survey {
         }
         String type(int n){return str(u(types+n*4));}
         int rank(String name){
+            if(name.endsWith("/OplusStatusBarMobileViewBinder$Os17Binding;"))return 0;
             if(name.contains("$")||!name.contains("systemui"))return 9;
             String k=name.substring(name.lastIndexOf('/')+1);
             if(k.equals("OplusSeedlingCardController;")||k.equals("HiddenIconDispatcher;")
                 ||k.equals("ILocationCalculatorKt;")||k.equals("ViewState;"))return 0;
             if(k.equals("StatBatteryMeterView;")||k.equals("HorizontalBatteryContentDrawable;")||k.equals("ChargeIcon;")||k.equals("BatteryViewBinder;")
                 ||k.equals("StatusBarIconView;")||k.equals("StatIconView;")||k.equals("SecurityControllerImpl;")
-                ||k.equals("ModernStatusBarView;")||k.equals("OplusModernStatusBarWifiView;")
+                ||k.equals("ModernStatusBarView;")||k.equals("OplusModernStatusBarWifiView;")||k.equals("OplusModernStatusBarMobileView;")
                 ||k.equals("OplusStackedMobileIconLayoutStrategyKt;")||k.equals("OplusStackedMobileIconViewModelImpl;")
                 ||k.equals("OplusSingleBindableStatusBarComposeIconView;")||k.equals("OplusNetworkTypeTextModel;"))return 0;
             if(k.contains("MobileIconLayout")||k.contains("MobileIconViewModel")||k.contains("NetworkTypeText")
@@ -149,7 +151,7 @@ final class Survey {
                 String name=str(u(m+4));
                 if((name.contains("$")&&!name.equals("bind$updateChargingView"))||name.startsWith("<"))continue;
                 String k=name.toLowerCase(Locale.ROOT);
-                if(!(k.contains("networktype")||k.contains("activity")||k.contains("vpn")||k.contains("tint")
+                if(!(k.contains("networktype")||k.contains("roamingtext")||k.contains("activity")||k.contains("vpn")||k.contains("tint")
                     ||k.equals("calculateicontranslations")||k.equals("gethiddenareas")||k.equals("getlastshouldscale")
                     ||k.equals("computeseedlinghiddenlocation")||k.equals("getxtranslation")
                     ||k.contains("signalicon")||k.contains("visible")||k.contains("iconres")||k.contains("arrow")

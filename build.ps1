@@ -17,13 +17,16 @@ foreach($lib in 'api','service','interface'){
     $archive=[IO.Compression.ZipFile]::OpenRead($file)
     try{[IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("classes.jar"),"$pwd/$dest/classes.jar",$true)}finally{$archive.Dispose()}
 }
-$classes="build/classes-$([guid]::NewGuid().ToString('N'))"
+$stage="build/$([guid]::NewGuid().ToString('N'))"
+$classes="$stage/classes"
 New-Item -ItemType Directory -Force $classes,dex | Out-Null
-javac -encoding UTF-8 --release 17 -cp "build/api/classes.jar;build/service/classes.jar;build/interface/classes.jar;$android" -d $classes Main.java Match.java Panel.java KeyMark.java NetworkWatch.java Details.java Screen.java Protocol.java Survey.java Battery.java ChargeMark.java
+Copy-Item -Recurse res "$stage/res"
+& "$PSScriptRoot/icons.ps1" -Dir "$stage/res/drawable"
+aapt2 compile --dir "$stage/res" -o resources.zip
+aapt2 link -I "$android" --manifest AndroidManifest.xml --no-resource-deduping --no-auto-version --java "$stage/gen" -o shell.apk resources.zip
+javac -encoding UTF-8 --release 17 -cp "build/api/classes.jar;build/service/classes.jar;build/interface/classes.jar;$android" -d $classes Main.java PlainMobile.java Match.java Panel.java KeyMark.java NetworkWatch.java Details.java Screen.java Releases.java Protocol.java Survey.java Battery.java ChargeMark.java StatusStyle.java "$stage/gen/cn/aiexile/iossignal/R.java"
 jar cf code.jar -C $classes .
 d8.bat --min-api 33 --lib $android --classpath build/api/classes.jar --output dex code.jar build/service/classes.jar build/interface/classes.jar
-aapt2 compile --dir res -o resources.zip
-aapt2 link -I "$android" --manifest AndroidManifest.xml -o shell.apk resources.zip
 $zip=[IO.Compression.ZipFile]::Open("$pwd/shell.apk",[IO.Compression.ZipArchiveMode]::Update)
 try{
  foreach($f in Get-ChildItem META-INF/xposed -File){[void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$f.FullName,"META-INF/xposed/$($f.Name)")}
@@ -34,7 +37,8 @@ if(!$env:IOS_SIGNAL_KEYSTORE){
     Write-Host "Unsigned APK: $pwd/aligned.apk"
     return
 }
-$out="build/iOS-Signal-3.5.apk"
+$version=([xml](Get-Content AndroidManifest.xml -Raw)).manifest.versionName
+$out="build/iOS-27-StatusBar-$version.apk"
 $passArgs=@()
 if($env:IOS_SIGNAL_PASSWORD_FILE){$passArgs=@('--ks-pass',"file:$env:IOS_SIGNAL_PASSWORD_FILE")}
 apksigner.bat sign --ks $env:IOS_SIGNAL_KEYSTORE @passArgs --v4-signing-enabled false --out $out aligned.apk

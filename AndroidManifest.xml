@@ -1,5 +1,6 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.aiexile.iossignal" android:versionCode="36" android:versionName="3.5">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.aiexile.iossignal" android:versionCode="39" android:versionName="4.1.1">
   <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="37"/>
+  <uses-permission android:name="android.permission.INTERNET"/>
   <queries><package android:name="com.android.systemui"/></queries>
   <application android:label="@string/title" android:icon="@mipmap/launcher" android:roundIcon="@mipmap/launcher" android:description="@string/about" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:extractNativeLibs="false">
     <provider android:name="io.github.libxposed.service.XposedProvider" android:authorities="cn.aiexile.iossignal.XposedService" android:exported="true" android:directBootAware="true"/>

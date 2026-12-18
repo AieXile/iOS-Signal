@@ -15,17 +15,24 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class Main extends XposedModule {
-    private static final String PKG = Protocol.SYSTEM, TAG = "iOSSignal";
+    private static final String PKG = Protocol.SYSTEM, TAG = "iOS27StatusBar";
+    private StatusStyle style;
+    private boolean styleEnabled;
     private final Map<String,String> hooks=new LinkedHashMap<>();
     private volatile boolean arrowsSeen;
     private boolean initialized, textHook, arrowHook, wifiHook, vpnHook, mobileHook;
     private boolean mobileLayout, wifiLayout, mobileMismatch, wifiMismatch;
+    private final PlainMobile plain=new PlainMobile();
+    private boolean plainHook;
+    private volatile boolean roamSeen;
+    private Object roamState;
     private Method mobileVisible,mobileTint;
     private Battery battery;
     private boolean batteryHook,inside;
     private int features(){
-        return Match.features(textHook,getRat!=null,mobileHook&&!mobileMismatch,
+        int result=Match.features(textHook,getRat!=null,mobileHook&&!mobileMismatch,
             arrowHook,wifiHook&&!wifiMismatch,vpnHook,batteryHook);
+        return plainHook?plain.features(result):result;
     }
     private boolean merging(){return merge&&wifiHook&&vpnHook&&wifiLayout&&!wifiMismatch;}
     private void refreshVpn(){
@@ -75,24 +82,29 @@ public final class Main extends XposedModule {
             if(app==null)return;
             StringBuilder lines=new StringBuilder();
             int mask=features();
-            boolean ok=mask==Match.ALL&&prefs!=null;
+            boolean styleOk=!styleEnabled||(style!=null&&style.complete());
+            boolean ok=mask==Match.ALL&&prefs!=null&&styleOk;
+            String styleStatus=!styleEnabled?"已关闭内置图标":style==null?"内置图标未加载":style.summary();
+            lines.append("内置图标  ").append(style==null?styleStatus:style.report()).append('\n');
             lines.append("接口匹配  ").append(Integer.bitCount(mask)).append("/").append(Match.COUNT).append('\n');
             String[] labels={"隐藏小字","大号制式","隐藏箭头","VPN 合并","充电图标"};
             for(int n=0;n<labels.length;n++)lines.append(labels[n]).append((mask&(1<<n))!=0?"  匹配\n":"  跳过\n");
             if(mobileMismatch)lines.append("大号制式跳过  compose_view 缺失或布局不兼容\n");
             if(wifiMismatch)lines.append("VPN 合并跳过  wifi_signal 缺失或类型不兼容\n");
-            lines.append("布局已确认  双卡=").append(mobileLayout).append("  Wi-Fi=").append(wifiLayout).append('\n');
+            lines.append("已发现布局  堆叠组件=").append(mobileLayout).append("  Wi-Fi=").append(wifiLayout).append('\n');
+            lines.append(plain.report()).append('\n');
+            lines.append("堆叠漫游入口调用=").append(roamSeen).append('\n');
             for(Map.Entry<String,String> item:hooks.entrySet()){
                 lines.append(item.getKey()).append("  ").append(item.getValue()).append('\n');
             }
             lines.append("模块版本  ").append(Protocol.VERSION)
                 .append("\n设置通道  ").append(prefs!=null?"可用":"未连接")
-                .append("\n绘制记录  制式=").append(textSeen.get()).append("  箭头=").append(arrowsSeen)
+                .append("\n堆叠绘制记录  制式=").append(textSeen.get()).append("  箭头=").append(arrowsSeen)
                 .append("  Wi-Fi=").append(wifiSeen.get()).append("  双卡组件=").append(mobileViews.size())
                 .append("\n网络状态  Wi-Fi=").append(wifi).append("  数据=").append(cell).append("  VPN=").append(vpn)
                 .append("\nVPN 系统接口  ").append(watch!=null&&watch.usingController)
-                .append("\n制式模型  ").append(lastType).append("  →  ").append(rat.isEmpty()?"无":rat)
-                .append("\n大字条件  ").append(showLarge()).append("  间距修正峰值 ").append(maxCorrection).append(" px")
+                .append("\n堆叠制式模型  ").append(lastType).append("  →  ").append(rat.isEmpty()?"无":rat)
+                .append("\n堆叠大字条件  ").append(showLarge()).append("  间距修正峰值 ").append(maxCorrection).append(" px")
                 .append("\n流体云收窄行数  ").append(compact.size()).append("  累计收窄 ").append(compactions)
                 .append("  Wi-Fi 同行 ").append(wifiOnRow.size())
                 .append("\n生效设置  hide=").append(hide).append(" large=").append(large)
@@ -103,6 +115,8 @@ public final class Main extends XposedModule {
             app.sendBroadcast(new Intent(Protocol.RESPONSE).setPackage(Protocol.APP)
                 .putExtra("probe",nonce).putExtra("ok",ok)
                 .putExtra("version",Protocol.VERSION).putExtra("features",mask)
+                .putExtra("textReached",plain.typeSeen||textSeen.get())
+                .putExtra("style",styleEnabled).putExtra("styleOk",styleOk).putExtra("styleStatus",styleStatus)
                 .putExtra("summary",lines.toString()));
             lastProbe=nonce;
         }catch(Throwable e){warn(e);}
@@ -192,6 +206,7 @@ public final class Main extends XposedModule {
             writeState=Class.forName("androidx.compose.runtime.MutableState",false,cl).getMethod("setValue",Object.class);
             arrowState=sk.getMethod("mutableStateOf",Object.class,policy).invoke(null,Boolean.valueOf(arrows),sk.getMethod("structuralEqualityPolicy").invoke(null));
             state=sk.getMethod("mutableStateOf",Object.class,policy).invoke(null,Boolean.valueOf(hide),sk.getMethod("structuralEqualityPolicy").invoke(null));
+            roamState=sk.getMethod("mutableStateOf",Object.class,policy).invoke(null,Boolean.valueOf(hide),sk.getMethod("structuralEqualityPolicy").invoke(null));
     }
     private void setupText(ClassLoader cl)throws Exception{
         Class<?> owner=Match.owner(cl,PKG+".statusbar.pipeline.shared.ui.composable.OplusStackedMobileIconLayoutStrategyKt");
@@ -215,7 +230,57 @@ public final class Main extends XposedModule {
                 return chain.proceed(args);
             });
     }
-    private boolean showLarge(){return large&&mobileLayout&&(features()&Match.LARGE)!=0&&cell&&!wifi&&!rat.isEmpty();}
+    private void setupRoaming(ClassLoader cl)throws Exception{
+        Class<?> owner=Match.owner(cl,PKG+".statusbar.pipeline.shared.ui.composable.OplusStackedMobileIconLayoutStrategyKt");
+        Method m=Match.compose(owner,true);
+        hook(m).intercept(chain->{
+            roamSeen=true;
+            boolean blank=hide;
+            if(roamState!=null)try{blank=Boolean.TRUE.equals(readState.invoke(roamState));}catch(Throwable ignored){}
+            Object[] args=chain.getArgs().toArray();
+            if(blank)args[2]=Long.valueOf(0L);
+            args[8]=Integer.valueOf(((Integer)args[8]&~(7<<7))|(4<<7));
+            return chain.proceed(args);
+        });
+    }
+    private boolean showLarge(){return large&&mobileLayout&&textHook&&getRat!=null&&mobileHook&&!mobileMismatch&&cell&&!wifi&&!rat.isEmpty();}
+    private void setupPlain(ClassLoader cl)throws Exception{
+        Class<?> type=Match.owner(cl,"com.oplus.systemui.statusbar.phone.signal.widget.OplusModernStatusBarMobileView").asSubclass(ViewGroup.class);
+        Method draw=Match.instance(type,true,"dispatchDraw",void.class,Canvas.class);
+        hook(draw).intercept(chain->{
+            PlainMobile.Row row=null;
+            try{
+                ViewGroup host=(ViewGroup)chain.getThisObject();
+                row=plain.attach(host);
+                if(row!=null)watch.start(host.getContext());
+            }catch(Throwable e){warn(e);}
+            Object result=chain.proceed();
+            if(row!=null)try{row.draw((Canvas)chain.getArg(0));}catch(Throwable ignored){}
+            return result;
+        });
+    }
+    private void setupPlainModel(ClassLoader cl)throws Exception{
+        Class<?> owner=Match.owner(cl,"com.oplus.systemui.statusbar.pipeline.mobile.ui.view.OplusStatusBarMobileViewBinder$Os17Binding");
+        Class<?> model=Match.owner(cl,PKG+".statusbar.pipeline.mobile.domain.model.OplusNetworkTypeTextModel");
+        Method bind=Match.instance(owner,true,"bindNetworkTypeText",void.class,model);
+        Method getter=model.getMethod("getNetworkTypeText");
+        java.lang.reflect.Field field=owner.getDeclaredField("mobileTypeText");
+        if(!TextView.class.isAssignableFrom(field.getType())||!getter.getReturnType().getName().endsWith(".OplusNetworkTypeText"))
+            throw new NoSuchFieldException("mobileTypeText / OplusNetworkTypeText");
+        field.setAccessible(true);
+        hook(bind).intercept(chain->{
+            Object result=chain.proceed();
+            try{
+                if(field.get(chain.getThisObject()) instanceof TextView view){
+                    Object value=chain.getArg(0);
+                    Object raw=value==null?null:getter.invoke(value);
+                    String name=raw==null?"":raw.getClass().getName();
+                    plain.model(view,Protocol.label(name.substring(name.lastIndexOf('$')+1)));
+                }
+            }catch(Throwable ignored){}
+            return result;
+        });
+    }
     private void observeRat(Object model){
         if(getRat==null)return;
         try{
@@ -246,6 +311,8 @@ public final class Main extends XposedModule {
         });
     }
     private void updateMobiles(){
+        plain.settings(hide,arrows,large&&cell&&!wifi);
+        try{if(roamState!=null)writeState.invoke(roamState,Boolean.valueOf(hide));}catch(Throwable ignored){}
         try{if(state!=null)writeState.invoke(state,Boolean.valueOf(hide||showLarge()));}catch(Throwable ignored){}
         for(ViewGroup host:new ArrayList<>(mobileViews)){
             if(host!=null)try{applySpace(host);host.postInvalidateOnAnimation();}catch(Throwable ignored){}
@@ -497,21 +564,30 @@ public final class Main extends XposedModule {
         hook(calculate).intercept(chain->{
             Object result=chain.proceed();
             ViewGroup container=(ViewGroup)chain.getArg(1);
-            if(container==null||mobileViews.isEmpty())return result;
+            if(container==null)return result;
             for(int i=0;i<container.getChildCount();i++){
-                if(!(container.getChildAt(i) instanceof ViewGroup host)||!mobileViews.contains(host))continue;
+                if(!(container.getChildAt(i) instanceof ViewGroup host))continue;
+                PlainMobile.Row single=plain.row(host);
+                if(single==null&&!mobileViews.contains(host))continue;
                 boolean small=false;
                 try{
                     Gap g=gapOf(host);
                     boolean shared=g!=null&&g.managed;
                     if(container.getLayoutDirection()!=View.LAYOUT_DIRECTION_LTR)continue;
-                    if(shared?(g.measuredWifi||(!showLarge()&&!g.waiting())):(!showLarge()||wifiOnRow.contains(host)))continue;
+                    if(single!=null){
+                        if(single.label.isEmpty())continue;
+                    }else if(shared?(g.measuredWifi||(!showLarge()&&!g.waiting())):(!showLarge()||wifiOnRow.contains(host)))continue;
                     Object dispatch=dispatcher.get(chain.getThisObject()),where=chain.getArg(0);
                     List<?> hidden=(List<?>)areas.invoke(dispatch,where);
                     if(hidden==null||hidden.isEmpty())continue;
-                    View content=compose(host);
-                    Integer base=originalMargins.get(content);
-                    if(base==null||!(content.getLayoutParams() instanceof FrameLayout.LayoutParams lp))continue;
+                    int extra;
+                    if(single!=null)extra=single.reserved;
+                    else{
+                        View content=compose(host);
+                        Integer base=originalMargins.get(content);
+                        if(base==null||!(content.getLayoutParams() instanceof FrameLayout.LayoutParams lp))continue;
+                        extra=Math.max(0,lp.getMarginEnd()-base);
+                    }
                     int tag=host.getResources().getIdentifier("status_bar_view_state_tag","id",PKG);
                     Object target=tag==0?null:host.getTag(tag);
                     if(target==null)continue;
@@ -521,15 +597,23 @@ public final class Main extends XposedModule {
                     if(!(factor>0&&factor<=2))continue;
                     // Use the ROM's target, not a transient animated translation.
                     int right=start+Math.round(((Float)x.invoke(target)+host.getWidth())*factor);
-                    int nativeWidth=Math.round((host.getWidth()-Math.max(0,lp.getMarginEnd()-base))*factor);
+                    int nativeWidth=Math.round((host.getWidth()-extra)*factor);
                     float d=host.getResources().getDisplayMetrics().density;
-                    int fullLabel=Math.round((shared?g.sharedWidth():Protocol.labelWidth(rat,d))*factor);
+                    int fullLabel=Math.round((shared?g.sharedWidth():Protocol.labelWidth(single==null?rat:single.label,d))*factor);
+                    boolean wasCompact=single==null?compact.contains(host):single.compact;
                     for(Object area:hidden)if(area instanceof Rect r&&!r.isEmpty()&&
-                            Protocol.cloudOverlap(right,nativeWidth,fullLabel,r.left,r.right,compact.contains(host)?Math.round(d):0)){
+                            Protocol.cloudOverlap(right,nativeWidth,fullLabel,r.left,r.right,wasCompact?Math.round(d):0)){
                         small=true;break;
                     }
                 }catch(Throwable ignored){/* Fall back to native visibility on ROM changes. */}
-                finally{setCompact(host,small);}
+                finally{
+                    if(single==null)setCompact(host,small);
+                    else if(single.compact!=small){
+                        single.compact=small;
+                        if(small)compactions++;
+                        host.postInvalidateOnAnimation();
+                    }
+                }
             }
             return result;
         });
@@ -547,7 +631,7 @@ public final class Main extends XposedModule {
                 try{
                     java.io.PrintWriter out=(java.io.PrintWriter)chain.getArg(0);
                     Gap g=gapOf((ViewGroup)chain.getThisObject());
-                    out.println("      iOSSignal wifi="+wifi+" features="+features()+" hide="+hide+" cell="+cell+" vpn="+vpn+" merge="+merge+" large="+large+
+                    out.println("      "+TAG+" wifi="+wifi+" features="+features()+" hide="+hide+" cell="+cell+" vpn="+vpn+" merge="+merge+" large="+large+
                         " arrows="+arrows+" rat="+rat+" model="+lastType+" show="+showLarge()+
                         " slot="+(g==null?"none":g.managed+"/"+g.measuredWifi+"/"+g.wifiWidth+"/"+g.reserved+"/"+g.applied)+
                         " security="+watch.usingController+" gapFixPx="+maxCorrection+
@@ -778,9 +862,20 @@ public final class Main extends XposedModule {
         try{prefs=getRemotePreferences("icons");prefs.registerOnSharedPreferenceChangeListener(listener);refresh();}
         catch(Throwable e){prefs=null;hooks.put("设置通道",Match.reason(e));warn(e);}
         if(prefs!=null){
+            install("内置图标入口",cl,loader->{
+                styleEnabled=prefs.getBoolean("style",true);
+                if(styleEnabled){
+                    StatusStyle candidate=new StatusStyle(this);
+                    candidate.start();
+                    style=candidate;
+                }
+            });
             batteryHook=install("电池布局",cl,this::setupBattery);
             install("Compose 动态开关",cl,this::setupState);
             textHook=install("制式文字",cl,this::setupText);
+            install("堆叠漫游 R",cl,this::setupRoaming);
+            plainHook=install("单排信号",cl,this::setupPlain);
+            if(plainHook)install("单排制式模型",cl,this::setupPlainModel);
             arrowHook=install("流量箭头",cl,this::setupArrows);
             wifiHook=install("Wi-Fi 角标",cl,this::setupWifi);
             if(wifiHook){
@@ -790,7 +885,7 @@ public final class Main extends XposedModule {
             }else hooks.put("VPN 合并","跳过 · 缺少 Wi-Fi 组件");
             if((textHook&&getRat!=null)||wifiHook)mobileHook=install("双卡信号",cl,this::setupMobile);
             else hooks.put("双卡信号","跳过 · 无制式模型或 Wi-Fi 组件");
-            if(mobileHook&&textHook&&getRat!=null)install("流体云避让",cl,this::setupCloud);
+            if(plainHook||mobileHook&&textHook&&getRat!=null)install("流体云避让",cl,this::setupCloud);
             if(mobileHook&&wifiHook&&wifiOffset!=null&&mobileOffset!=null)
                 install("切网占位",cl,this::setupHandover);
         }

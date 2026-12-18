@@ -33,16 +33,17 @@ public final class Details extends Screen {
     }
     private void about(){
         page("关于项目",true);
-        tool("检测更新",3,()->toast("暂未接入更新服务 · 当前版本 "+Protocol.VERSION));
+        tool("检测更新",3,()->checkRelease(true));
         LinearLayout top=box();top.setGravity(Gravity.CENTER_HORIZONTAL);
         ImageView logo=new ImageView(this);
-        logo.setImageResource(getResources().getIdentifier("mark","drawable",getPackageName()));
+        logo.setImageResource(R.mipmap.launcher);
         top.addView(logo,new LinearLayout.LayoutParams(dp(68),dp(68)));
         TextView name=label(getString(getApplicationInfo().labelRes),22,ink,true);name.setGravity(Gravity.CENTER);add(top,name,-1,13);
         TextView version=label("v"+Protocol.VERSION+"   ·   LSPosed 模块",13,green,true);version.setGravity(Gravity.CENTER);
         add(top,version,-1,6);
-        TextView intro=label("自定义双卡制式、流量箭头、Wi-Fi 钥匙角标和横向电池的充电闪电位置。",14,sub,false);
+        TextView intro=label(getString(R.string.about),14,sub,false);
         intro.setLineSpacing(dp(4),1);add(top,intro,-1,17);
+        add(top,button("检测更新",false,()->checkRelease(true)),44,15);
         LinearLayout env=box();add(env,label("运行环境",18,ink,true),-1,0);
         item(env,"当前机型",device());item(env,"系统版本",Build.DISPLAY);
         item(env,"Android",androidVersion());item(env,"系统界面",systemVersion());
@@ -57,7 +58,7 @@ public final class Details extends Screen {
         sw.setThumbTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
         sw.setTrackTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked},{}},new int[]{0xff16a27b,0xff858c95}));
         row.addView(sw);row.setOnClickListener(v->sw.toggle());add(settings,row,-1,0);
-        TextView hint=label("打开助手时检查框架、作用域和系统界面。发现异常时自动保留最近一份报告。图标显示不对时，可手动收集当前状态。",13,sub,false);
+        TextView hint=label("打开应用时检查框架、作用域和系统界面。发现异常时自动保留最近一份报告。图标显示不对时，可手动收集当前状态。",13,sub,false);
         hint.setLineSpacing(dp(3),1);add(settings,hint,-1,9);
         add(settings,button("立即收集",true,()->probe(MANUAL)),46,16);
         feedback=label(autoEnabled()?"正在检查运行状态…":"已关闭自动检查",13,green,true);
@@ -120,7 +121,7 @@ public final class Details extends Screen {
         if(exporting.isEmpty())return;
         try{
             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType(zip?"application/zip":"text/plain").putExtra(Intent.EXTRA_TITLE,"iOS-Signal-"+System.currentTimeMillis()+(zip?".zip":".txt")),7);
+                .setType(zip?"application/zip":"text/plain").putExtra(Intent.EXTRA_TITLE,"iOS-27-StatusBar-"+System.currentTimeMillis()+(zip?".zip":".txt")),7);
         }catch(ActivityNotFoundException e){toast("未找到文件选择器，请使用复制");}
     }
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("export",exporting);state.putBoolean("zip",exportingZip);}

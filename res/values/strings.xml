@@ -1,5 +1,5 @@
 <resources>
- <string name="title">iOS 信号助手</string>
- <string name="about">自定义充电闪电位置、双卡制式、流量箭头和 Wi-Fi 角标。仅作用于系统界面。</string>
- <color name="icon_bg">#0C6654</color>
+ <string name="title">iOS 27 状态栏</string>
+ <string name="about">内置圆角信号、Wi-Fi、横向电池和充电闪电。可调整制式、流量箭头、VPN 角标和闪电位置。仅作用于系统界面。</string>
+ <color name="icon_bg">#000000</color>
 </resources>

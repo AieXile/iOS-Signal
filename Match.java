@@ -41,17 +41,28 @@ final class Match {
             &&"androidx.compose.runtime.Composer".equals(p[10])&&"int".equals(p[11])&&"int".equals(p[12]);
     }
     static Method text(Class<?> owner)throws NoSuchMethodException{
+        return compose(owner,false);
+    }
+    static boolean roamingShape(String name,String[] p){
+        return (name.equals("RoamingText")||name.startsWith("RoamingText-"))&&p.length==10
+            &&"boolean".equals(p[0])&&p[1].endsWith(".OplusStackedMobileIconViewModel")
+            &&"long".equals(p[2])&&"androidx.compose.ui.Modifier".equals(p[3])
+            &&p[4].endsWith(".FontFamily")&&p[5].endsWith(".FontWeight")&&p[6].endsWith(".OplusStackedMobileIconDimensions")
+            &&"androidx.compose.runtime.Composer".equals(p[7])&&"int".equals(p[8])&&"int".equals(p[9]);
+    }
+    static Method compose(Class<?> owner,boolean roaming)throws NoSuchMethodException{
+        String prefix=roaming?"RoamingText":"NetworkTypeText";
         Method found=null;
         for(Method m:owner.getDeclaredMethods()){
-            if(!Modifier.isStatic(m.getModifiers())||m.getReturnType()!=void.class||!m.getName().startsWith("NetworkTypeText"))continue;
+            if(!Modifier.isStatic(m.getModifiers())||m.getReturnType()!=void.class||!m.getName().startsWith(prefix))continue;
             Class<?>[] types=m.getParameterTypes();
             String[] names=new String[types.length];
             for(int i=0;i<names.length;i++)names[i]=types[i].getName();
-            if(!textShape(m.getName(),names))continue;
-            if(found!=null)throw new NoSuchMethodException("ambiguous NetworkTypeText");
+            if(!(roaming?roamingShape(m.getName(),names):textShape(m.getName(),names)))continue;
+            if(found!=null)throw new NoSuchMethodException("ambiguous "+prefix);
             found=m;
         }
-        if(found==null)throw new NoSuchMethodException(owner.getName()+".NetworkTypeText (Compose)");
+        if(found==null)throw new NoSuchMethodException(owner.getName()+"."+prefix+" (Compose)");
         return found;
     }
     static String reason(Throwable e){

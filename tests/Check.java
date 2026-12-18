@@ -36,6 +36,23 @@ public class Check {
         System.out.println("128 feature combinations, 6 method checks and battery layouts passed");
     }
     private static void compose(String dex){
+        int roam=dex.indexOf("RoamingText-");
+        if(roam<0)throw new AssertionError("missing Compose roaming");
+        int rStart=dex.indexOf('(',roam);
+        String rName=dex.substring(roam,rStart);
+        java.util.regex.Matcher rm=java.util.regex.Pattern.compile("L[^;]+;|J|I|Z").matcher(dex.substring(rStart+1,dex.indexOf(')',rStart)));
+        List<String> rt=new ArrayList<>();
+        while(rm.find()){
+            String s=rm.group();
+            rt.add(s.equals("Z")?"boolean":s.equals("J")?"long":s.equals("I")?"int":s.substring(1,s.length()-1).replace('/','.'));
+        }
+        String[] rp=rt.toArray(new String[0]);
+        if(!Match.roamingShape(rName,rp)||Match.roamingShape("NetworkTypeText",rp))throw new AssertionError(rName+rt);
+        for(int i=0;i<rp.length;i++){
+            String[] changed=rp.clone();changed[i]="wrong";
+            if(Match.roamingShape(rName,changed))throw new AssertionError("RoamingText parameter "+i);
+        }
+        System.out.println("Verified "+rName+" and all parameter positions");
         int index=dex.indexOf("NetworkTypeText-"),start=dex.indexOf('(',index),end=dex.indexOf(')',start);
         String name=dex.substring(index,start);
         java.util.regex.Matcher m=java.util.regex.Pattern.compile("L[^;]+;|J|I").matcher(dex.substring(start+1,end));
@@ -56,6 +73,10 @@ public class Check {
     }
     public static void main(String[] args)throws Exception{
         matching();
+        for(String[] s:new String[][]{{"5G","5G"},{"5G +","5G+"},{"5G-A","5GA"},{"LTE+","4G+"},{"4G","4G"},
+                {"5G R",""},{"R",""},{"Unknown",""},{"",""},{null,""}}){
+            if(!s[1].equals(Protocol.visibleLabel(s[0])))throw new AssertionError("fallback "+s[0]);
+        }
         for(int duration:new int[]{150}){
             float last=0;
             for(int ms=-50;ms<=duration+50;ms++){
@@ -116,6 +137,13 @@ public class Check {
         }
         String text=String.join("\n",names.values());
         compose(text);
+        for(String[] shape:new String[][]{
+            {"/OplusModernStatusBarMobileView; extends","dispatchDraw(Landroid/graphics/Canvas;)V"},
+            {"/OplusStatusBarMobileViewBinder$Os17Binding; extends","bindNetworkTypeText(Lcom/android/systemui/statusbar/pipeline/mobile/domain/model/OplusNetworkTypeTextModel;)V"},
+            {"/OplusStatusBarMobileViewBinder$Os17Binding; extends","bindRoamingText(Z)V"}}){
+            if(names.values().stream().noneMatch(s->s.contains(shape[0])&&s.contains(shape[1])))throw new AssertionError(Arrays.toString(shape));
+        }
+        System.out.println("Verified plain mobile draw, type and roaming bindings");
         for(String key:new String[]{"getActivityIndicatorIconResId()I","NetworkTypeText-","isVpnEnabled()Z","getVisibleState()I",
                 "calculateIconTranslations(Lcom/android/systemui/statusbar/phone/StatusBarLocation;Lcom/android/systemui/statusbar/phone/StatusIconContainer;Z)V",
                 "getHiddenAreas(Lcom/android/systemui/statusbar/phone/StatusBarLocation;)Ljava/util/ArrayList;",

@@ -1,4 +1,19 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:strokeWidth="6" android:strokeLineCap="round" android:strokeColor="#FFFFFF" android:pathData="M31,46Q54,26 77,46M39,55Q54,42 69,55M48,64Q54,59 60,64"/>
-    <path android:strokeWidth="3.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeColor="#CAFF8D" android:pathData="M67,67A5,5 0,1 1,74 60A5,5 0,1 1,67 67M67,67L59,75L61,77M63,71L65,73"/>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Full signal from stat_signal_wifi_signal_4_os17, without its status bar inset. -->
+    <group android:name="wifi" android:scaleX="2.73" android:scaleY="2.73"
+        android:translateX="26.2" android:translateY="32.45">
+        <path android:fillColor="#FFFFFF" android:pathData="M1.113,4.697C5.659,0.378,12.841,0.378,17.388,4.697C17.872,5.159,17.872,5.916,17.406,6.381C16.963,6.828,16.225,6.831,15.738,6.378C12.084,3.006,6.416,3.006,2.762,6.378C2.275,6.831,1.537,6.828,1.094,6.381C0.628,5.916,0.628,5.159,1.113,4.697Z"/>
+        <path android:fillColor="#FFFFFF" android:pathData="M4.166,7.788C7.025,5.3,11.475,5.3,14.334,7.788C14.806,8.225,14.794,9.031,14.353,9.497C13.875,9.994,13.203,9.962,12.681,9.525C10.75,7.925,7.75,7.925,5.819,9.525C5.297,9.962,4.625,9.994,4.147,9.497C3.706,9.031,3.694,8.225,4.166,7.788Z"/>
+        <path android:fillColor="#FFFFFF" android:pathData="M7.244,11.103C8.375,10.166,10.125,10.166,11.256,11.103C11.766,11.522,11.788,12.066,11.309,12.544L10.319,13.484C9.719,14.063,8.781,14.063,8.181,13.484L7.191,12.544C6.713,12.066,6.734,11.522,7.244,11.103Z"/>
+    </group>
+    <!-- Match KeyMark.draw, leaving the shaft clear of the Wi-Fi tip. -->
+    <group android:name="vpn" android:rotation="-43"
+        android:scaleX="2.66" android:scaleY="2.66"
+        android:translateX="71.4" android:translateY="64.45">
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="1.34"
+            android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M0.46,0 A1.72,1.72 0,1 1,3.9 0 A1.72,1.72 0,1 1,0.46 0 Z M0.55,0 H-4.1 V1.55 M-2.14,0 V1.1"/>
+    </group>
 </vector>
