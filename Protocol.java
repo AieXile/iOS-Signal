@@ -1,8 +1,8 @@
-package cn.aiexile.pui.networktext;
+package cn.aiexile.iossignal;
 
 final class Protocol {
-    static final String APP="cn.aiexile.pui.networktext", SYSTEM="com.android.systemui",
-        RESPONSE=APP+".DIAGNOSTIC", CHANNEL="assistant_status", VERSION="2.7";
+    static final String APP="cn.aiexile.iossignal", SYSTEM="com.android.systemui",
+        RESPONSE=APP+".DIAGNOSTIC", CHANNEL="assistant_status", VERSION="2.8";
     static String label(String name){
         return switch(name){
             case "FourGPlus","LTEPlus","FourDotFiveGPlus" -> "4G+";

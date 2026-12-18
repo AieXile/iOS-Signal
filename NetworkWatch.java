@@ -1,4 +1,4 @@
-package cn.aiexile.pui.networktext;
+package cn.aiexile.iossignal;
 
 import android.content.*;
 import android.net.*;
@@ -54,7 +54,7 @@ final class NetworkWatch {
         cm=app.getSystemService(ConnectivityManager.class);
         if(cm==null)return;
         power=app.getSystemService(PowerManager.class);
-        HandlerThread thread=new HandlerThread("PuiSignal-net",android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        HandlerThread thread=new HandlerThread("iOSSignal-net",android.os.Process.THREAD_PRIORITY_BACKGROUND);
         thread.start();
         worker=new Handler(thread.getLooper());
         worker.post(()->{

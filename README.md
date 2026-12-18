@@ -1,10 +1,12 @@
-# iOS 信号助手 2.7
+# iOS 信号助手 2.8
 
 适配 PLZ110 的 ColorOS 17（Android API 37），仅作用于系统界面 `com.android.systemui`。Android 13 及以上的其他机型或 API 版本可尝试收集适配信息，助手不会在这些设备上修改状态栏。
 
-[下载 v2.7 APK](https://github.com/AieXile/PUI-Signal/releases/tag/v2.7) · [历史版本 v2.6](https://github.com/AieXile/PUI-Signal/releases/tag/v2.6) · [历史版本 v2.5](https://github.com/AieXile/PUI-Signal/releases/tag/v2.5)
+[下载 v2.8 APK](https://github.com/AieXile/iOS-Signal/releases/tag/v2.8) · [历史版本 v2.7](https://github.com/AieXile/iOS-Signal/releases/tag/v2.7) · [历史版本 v2.6](https://github.com/AieXile/iOS-Signal/releases/tag/v2.6) · [历史版本 v2.5](https://github.com/AieXile/iOS-Signal/releases/tag/v2.5)
 
 ## 安装
+
+从 2.8 起，应用包名为 `cn.aiexile.iossignal`。从 2.7 或更早版本迁移时，Android 会把新版作为独立应用安装。请记下原有开关，在 LSPosed 停用旧版，只给新版勾选「系统界面」，再重启一次系统界面。确认新版生效后可卸载旧版。设置、诊断记录与 Root 授权不会自动迁移。
 
 在支持 libxposed API 102 的 LSPosed 中启用，仅勾选系统界面。安装或升级后重新加载 SystemUI。打开助手即可调整开关，轻触预览卡片可轮换八种模拟场景。APK 不含 KSU 主题，信号和电池外观由当前主题决定。
 
@@ -39,9 +41,9 @@
 
 Windows 下使用 PowerShell 7.4+、JDK 21、Android SDK Platform 37.0 和 Build Tools 37.0.0。SDK 默认位于 `%LOCALAPPDATA%/Android/Sdk`。执行 `./build.ps1`，脚本优先读取本机 Gradle 缓存，缺少时从 Maven Central 下载 libxposed api、service、interface 102.0.0。
 
-默认生成未签名的 `aligned.apk`。将环境变量 `PUI_KEYSTORE` 指向自己的密钥库，按提示输入密码，或通过 `PUI_PASSWORD_FILE` 指向仓库外的密码文件。签名包输出到 `build/iOS-Signal-2.7.apk`。覆盖安装需要相同签名。
+默认生成未签名的 `aligned.apk`。将环境变量 `IOS_SIGNAL_KEYSTORE` 指向自己的密钥库，按提示输入密码，或通过 `IOS_SIGNAL_PASSWORD_FILE` 指向仓库外的密码文件。签名包输出到 `build/iOS-Signal-2.8.apk`。覆盖安装需要相同包名和签名。
 
-发布 APK 的 SHA-256 为 `bd49697a14a09d564cdecd29a9b4b25715ed1e3f4a7b70326b6975651612ddf7`。
+发布 APK 的 SHA-256 为 `1c2189ca2f38b32539892aae032fe0b8825e3eb4bb19cb21133529b681f3c804`。
 
 ## 参考
 

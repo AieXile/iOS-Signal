@@ -1,4 +1,4 @@
-package cn.aiexile.pui.networktext;
+package cn.aiexile.iossignal;
 
 import java.util.*;
 import java.util.zip.*;

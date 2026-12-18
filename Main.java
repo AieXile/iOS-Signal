@@ -1,4 +1,4 @@
-package cn.aiexile.pui.networktext;
+package cn.aiexile.iossignal;
 import android.app.Application;
 import android.content.*;
 import android.content.res.ColorStateList;

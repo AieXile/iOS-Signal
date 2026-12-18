@@ -30,13 +30,13 @@ try{
  [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,"$pwd/dex/classes.dex","classes.dex")
 }finally{$zip.Dispose()}
 zipalign -f 4 shell.apk aligned.apk
-if(!$env:PUI_KEYSTORE){
+if(!$env:IOS_SIGNAL_KEYSTORE){
     Write-Host "Unsigned APK: $pwd/aligned.apk"
     return
 }
-$out="build/iOS-Signal-2.7.apk"
+$out="build/iOS-Signal-2.8.apk"
 $passArgs=@()
-if($env:PUI_PASSWORD_FILE){$passArgs=@('--ks-pass',"file:$env:PUI_PASSWORD_FILE")}
-apksigner.bat sign --ks $env:PUI_KEYSTORE @passArgs --v4-signing-enabled false --out $out aligned.apk
+if($env:IOS_SIGNAL_PASSWORD_FILE){$passArgs=@('--ks-pass',"file:$env:IOS_SIGNAL_PASSWORD_FILE")}
+apksigner.bat sign --ks $env:IOS_SIGNAL_KEYSTORE @passArgs --v4-signing-enabled false --out $out aligned.apk
 apksigner.bat verify --verbose $out
 zipalign -c 4 $out
