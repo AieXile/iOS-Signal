@@ -1,15 +1,15 @@
 param(
     [string]$Apk="$PSScriptRoot/../aligned.apk",
     [string]$SystemUI,
-    [string]$Reference
+    [string]$Reference,
+    [string]$Aapt2="$env:LOCALAPPDATA/Android/Sdk/build-tools/37.0.0/aapt2.exe"
 )
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
-$aapt="$env:LOCALAPPDATA/Android/Sdk/build-tools/37.0.0/aapt2.exe"
 function Get-StyleResources([string]$File){
     $result=@{}
     $name=$null
-    & $aapt dump resources $File | ForEach-Object {
+    & $Aapt2 dump resources $File | ForEach-Object {
         if($_ -match '^    resource 0x\w+ (\S+)'){
             $name=$Matches[1]
             $result[$name]=''
