@@ -1,0 +1,12 @@
+<resources>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#1764ED</item>
+        <item name="android:windowBackground">#F5F6F8</item>
+        <item name="android:colorControlActivated">#1764ED</item>
+        <item name="android:alertDialogTheme">@style/ModuleAlert</item>
+    </style>
+    <style name="ModuleAlert" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#326BD6</item>
+        <item name="android:windowBackground">@drawable/dialog_surface</item>
+    </style>
+</resources>

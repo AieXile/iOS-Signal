@@ -47,10 +47,12 @@ final class Releases {
             String name=asset.optString("name","");
             if(!"uploaded".equals(asset.optString("state"))||!name.matches("[A-Za-z0-9_+-][A-Za-z0-9._+-]*\\.apk"))continue;
             String url=WEB+"download/"+tag+"/"+name;
-            if(!url.equals(asset.optString("browser_download_url")))continue;
+            // GitHub encodes the '+' in a build suffix as %2B in its asset URL.
+            String published=asset.optString("browser_download_url");
+            if(!url.equals(published)&&!url.replace("+","%2B").equals(published))continue;
             // Let the user choose on GitHub when there are multiple builds.
             if(apkUrl!=null){apkUrl=null;break;}
-            apkUrl=url;
+            apkUrl=published;
         }
         return new Releases(version,apkUrl!=null?apkUrl:WEB+"tag/"+tag,apkUrl!=null,null);
     }

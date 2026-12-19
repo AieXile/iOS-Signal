@@ -23,8 +23,8 @@ public final class Details extends Screen {
         row.addView(val,new LinearLayout.LayoutParams(0,-2,1));add(l,row,-1,14);return val;
     }
     private TextView button(String text,boolean primary,Runnable run){
-        TextView b=label(text,15,primary?Color.WHITE:green,true);
-        b.setGravity(Gravity.CENTER);b.setBackground(round(primary?0xff087457:accent,15));
+        TextView b=label(text,15,primary?Color.WHITE:blue,true);
+        b.setGravity(Gravity.CENTER);b.setBackground(round(primary?0xff1764ed:accent,15));
         b.setOnClickListener(v->run.run());return b;
     }
     @Override protected void onCreate(Bundle b){
@@ -39,7 +39,7 @@ public final class Details extends Screen {
         logo.setImageResource(R.mipmap.launcher);
         top.addView(logo,new LinearLayout.LayoutParams(dp(68),dp(68)));
         TextView name=label(getString(getApplicationInfo().labelRes),22,ink,true);name.setGravity(Gravity.CENTER);add(top,name,-1,13);
-        TextView version=label("v"+Protocol.VERSION+"   ·   LSPosed 模块",13,green,true);version.setGravity(Gravity.CENTER);
+        TextView version=label("v"+Protocol.VERSION+"   ·   LSPosed 模块",13,blue,true);version.setGravity(Gravity.CENTER);
         add(top,version,-1,6);
         TextView intro=label(getString(R.string.about),14,sub,false);
         intro.setLineSpacing(dp(4),1);add(top,intro,-1,17);
@@ -56,12 +56,12 @@ public final class Details extends Screen {
         row.addView(label("异常时自动收集",17,ink,true),new LinearLayout.LayoutParams(0,-2,1));
         Switch sw=new Switch(this);sw.setContentDescription("异常时自动收集");sw.setChecked(autoEnabled());
         sw.setThumbTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
-        sw.setTrackTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked},{}},new int[]{0xff16a27b,0xff858c95}));
+        sw.setTrackTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked},{}},new int[]{0xff2573ff,0xffbac7db}));
         row.addView(sw);row.setOnClickListener(v->sw.toggle());add(settings,row,-1,0);
         TextView hint=label("打开应用时检查框架、作用域和系统界面。发现异常时自动保留最近一份报告。图标显示不对时，可手动收集当前状态。",13,sub,false);
         hint.setLineSpacing(dp(3),1);add(settings,hint,-1,9);
         add(settings,button("立即收集",true,()->probe(MANUAL)),46,16);
-        feedback=label(autoEnabled()?"正在检查运行状态…":"已关闭自动检查",13,green,true);
+        feedback=label(autoEnabled()?"正在检查运行状态…":"已关闭自动检查",13,blue,true);
         feedback.setGravity(Gravity.CENTER);add(settings,feedback,-1,12);
         sw.setOnCheckedChangeListener((v,on)->{
             local.edit().putBoolean("auto",on).apply();
@@ -106,7 +106,7 @@ public final class Details extends Screen {
     @Override void onCollecting(){if(collect)feedback.setText("正在读取系统界面状态…");}
     @Override void onResult(boolean ok,String result){
         if(!collect)return;
-        feedback.setTextColor(ok?green:night?0xffefbd7d:0xff965000);
+        feedback.setTextColor(ok?blue:night?0xffefbd7d:0xff965000);
         feedback.setText(result);
         readReport();
     }

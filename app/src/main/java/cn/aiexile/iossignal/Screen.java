@@ -29,7 +29,7 @@ abstract class Screen extends Activity {
     };
     final Handler main=new Handler(Looper.getMainLooper());
     boolean night,visible;
-    int ink,sub,bg,card,green,accent;
+    int ink,sub,bg,card,blue,accent;
     SharedPreferences local;
     private String pending="";
     private int mode;
@@ -148,7 +148,7 @@ abstract class Screen extends Activity {
             return p.versionName+" ("+p.getLongVersionCode()+")";
         }catch(Exception e){return "无法读取";}
     }
-    String device(){return Build.MANUFACTURER+" "+Build.MODEL;}
+    String device(){return DeviceNames.current();}
     String androidVersion(){return "Android "+Build.VERSION.RELEASE+" · API "+Build.VERSION.SDK_INT;}
     String environment(){
         return device()+"  "+Build.DEVICE+"\n"+androidVersion()+"\n系统版本  "+Build.DISPLAY+"\n系统界面  "+systemVersion()+
@@ -160,12 +160,17 @@ abstract class Screen extends Activity {
             XposedService s=service;if(s==null)return "框架未连接，无法读取";
             String scope=s.getScope().contains(Protocol.SYSTEM)?"已勾选":"未勾选";
             SharedPreferences p=s.getRemotePreferences("icons");
+            Tuning tuning=new Tuning();
+            tuning.read(o->p.getInt(o.key,o.initial));
             return "系统界面  "+scope+"\n内置图标="+p.getBoolean("style",true)+"\n小字隐藏="+p.getBoolean("hide",true)+"  制式大字="+p.getBoolean("large",true)
                 +"\n箭头隐藏="+p.getBoolean("arrows",true)+"  VPN 合并="+p.getBoolean("merge",true)
-                +"\n充电图标="+(p.getBoolean("inside",false)?"内置":"外置");
+                +"\n充电图标="+(p.getBoolean("inside",false)?"内置":"外置")+"\n布局  "+tuning.summary();
         }catch(Throwable e){return "读取失败 · "+e.getClass().getSimpleName();}
     }
     void confirm(String title,String message,String button,Runnable run){
+        prompt(title,message,null,button,run);
+    }
+    void prompt(String title,String message,String extra,String button,Runnable run){
         Dialog dialog=new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         Window window=dialog.getWindow();
@@ -175,25 +180,28 @@ abstract class Screen extends Activity {
         content.setPadding(dp(20),dp(21),dp(20),dp(17));
         content.setBackground(round(card,26));
         add(content,label(title,20,ink,true),-1,0);
-        TextView note=label(message,14,sub,false);note.setLineSpacing(dp(4),1);
+        TextView note=label(message,15,sub,false);note.setLineSpacing(dp(4),1);
         add(content,note,-1,12);
+        if(extra!=null)info(content,extra,14);
         LinearLayout actions=stack(true);add(content,actions,-1,21);
-        TextView cancel=label("取消",15,ink,true);
-        cancel.setGravity(Gravity.CENTER);cancel.setBackground(round(bg,15));
-        cancel.setOnClickListener(v->dialog.dismiss());
-        actions.addView(cancel,new LinearLayout.LayoutParams(0,dp(47),1));
+        if(run!=null){
+            TextView cancel=label("取消",15,ink,true);
+            cancel.setGravity(Gravity.CENTER);cancel.setBackground(round(bg,15));
+            cancel.setOnClickListener(v->dialog.dismiss());
+            actions.addView(cancel,new LinearLayout.LayoutParams(0,dp(47),1));
+        }
         TextView yes=label(button,15,Color.WHITE,true);
-        yes.setGravity(Gravity.CENTER);yes.setBackground(round(0xff087457,15));
+        yes.setGravity(Gravity.CENTER);yes.setBackground(round(0xff1764ed,15));
         yes.setFilterTouchesWhenObscured(true);
-        yes.setOnClickListener(v->{dialog.dismiss();run.run();});
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(47),1.6f);lp.leftMargin=dp(9);actions.addView(yes,lp);
+        yes.setOnClickListener(v->{dialog.dismiss();if(run!=null)run.run();});
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(47),1.6f);if(run!=null)lp.leftMargin=dp(9);actions.addView(yes,lp);
         dialog.setContentView(content);
         dialog.show();
         window.setLayout(Math.min(dp(370),getWindowManager().getCurrentWindowMetrics().getBounds().width()-dp(40)),-2);
     }
     void restart(){
         if(restartBlocked())return;
-        confirm("重启作用域？","使用 Root 仅重启系统界面。状态栏、导航栏和锁屏会短暂刷新，手机不会重启。","重启系统界面",this::rootRestart);
+        confirm("重启系统界面？","使用 Root 重启系统界面，状态栏、导航栏和锁屏会短暂刷新。频繁重启可能触发 LSPosed 安全模式，建议全部调整完成后再重启。应用内两次重启至少间隔 2 分钟。","重启系统界面",this::rootRestart);
     }
     void open(boolean collect){startActivity(new Intent(this,Details.class).putExtra("collect",collect));}
     private static boolean checkingRelease,manualRelease;
@@ -239,11 +247,12 @@ abstract class Screen extends Activity {
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
+        DeviceNames.prepare();
         local=getSharedPreferences("diagnostics",MODE_PRIVATE);
         night=(getResources().getConfiguration().uiMode&48)==32;
-        ink=night?0xfff1f3f3:0xff17231f;sub=night?0xffa4afae:0xff586860;
-        bg=night?0xff101413:0xfff0f4f2;card=night?0xff1c2220:Color.WHITE;green=night?0xff72d9b6:0xff077657;
-        accent=night?0xff213a32:0xffdaf1e8;
+        ink=night?0xfff3f4f6:0xff1b2029;sub=night?0xffabb1bc:0xff666d79;
+        bg=night?0xff101114:0xfff5f6f8;card=night?0xff1d1f23:Color.WHITE;blue=night?0xff90baff:0xff326bd6;
+        accent=night?0xff292c32:0xffeff1f5;
         if(!attached){attached=true;XposedServiceHelper.registerListener(sink);}
     }
     @Override protected void onResume(){
@@ -268,10 +277,57 @@ abstract class Screen extends Activity {
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,height<0?-2:dp(height));
         p.topMargin=dp(gap);parent.addView(child,p);
     }
+    TextView pill(String value,int size){
+        TextView v=label(value,size,ink,true);v.setGravity(Gravity.CENTER);
+        v.setPadding(dp(11),dp(5),dp(11),dp(5));v.setBackground(round(accent,14));return v;
+    }
+    TextView info(LinearLayout host,String message,int gap){
+        LinearLayout strip=stack(true);strip.setGravity(Gravity.CENTER_VERTICAL);
+        strip.setPadding(dp(13),dp(11),dp(13),dp(11));strip.setBackground(round(accent,16));
+        strip.addView(symbol(4),dp(22),dp(22));
+        TextView note=label(message,13,sub,false);
+        note.setLineSpacing(dp(2),1);note.setPadding(dp(9),0,0,0);
+        strip.addView(note,new LinearLayout.LayoutParams(0,-2,1));add(host,strip,-1,gap);return note;
+    }
+    void divider(LinearLayout host,int start){
+        View line=new View(this);line.setBackgroundColor(night?0xff30333a:0xffebedf1);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,Math.max(1,dp(.5f)));
+        lp.setMarginStart(dp(start));lp.setMarginEnd(dp(16));host.addView(line,lp);
+    }
+    View symbol(int type){
+        return new View(this){
+            final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
+            protected void onDraw(Canvas c){
+                float unit=getWidth()/(type==4?24f:34f);
+                c.translate(getWidth()/2f,getHeight()/2f);c.scale(unit,unit);
+                pen.setColor(type==4?sub:blue);pen.setStrokeWidth(1.85f);pen.setStyle(Paint.Style.STROKE);
+                pen.setStrokeCap(Paint.Cap.ROUND);pen.setStrokeJoin(Paint.Join.ROUND);
+                switch(type){
+                    case 0 -> {c.drawCircle(0,0,9,pen);c.drawLine(0,-5,0,0,pen);c.drawLine(0,0,4,2,pen);}
+                    case 1 -> {for(int i=0;i<4;i++){pen.setStrokeWidth(3.1f);c.drawLine(i*5-7.5f,7,i*5-7.5f,4-i*4,pen);}}
+                    case 2 -> {for(int x:new int[]{-9,9})c.drawLine(x,-7,x,7,pen);
+                        c.drawLine(-5,0,5,0,pen);for(int sign:new int[]{-1,1})for(int y:new int[]{-3,3})c.drawLine(sign*5,0,sign*2,y,pen);}
+                    case 3 -> {for(int x:new int[]{-9,2})for(int y:new int[]{-9,2})c.drawRoundRect(x,y,x+7,y+7,2,2,pen);}
+                    default -> {c.drawCircle(0,0,9,pen);c.drawLine(0,0,0,4,pen);c.drawPoint(0,-4,pen);}
+                }
+            }
+        };
+    }
+    LinearLayout entry(LinearLayout host,int type,String title,TextView value,Runnable action){
+        LinearLayout row=stack(true);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(15),dp(11),dp(16),dp(11));
+        View icon=symbol(type);icon.setBackground(round(accent,11));row.addView(icon,dp(34),dp(34));
+        TextView name=label(title,16,ink,true);name.setPadding(dp(12),0,0,0);
+        row.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+        if(value!=null)row.addView(value);
+        TextView arrow=label("›",23,sub,false);arrow.setPadding(dp(10),0,0,dp(2));row.addView(arrow);
+        row.setOnClickListener(v->action.run());row.setBackground(new RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x181764ed),null,round(card,18)));
+        add(host,row,-1,0);return row;
+    }
     LinearLayout body,header;
     void page(String title,boolean back){
         LinearLayout root=stack(false);root.setBackgroundColor(bg);
-        ScrollView scroll=new ScrollView(this);
+        ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);
         body=stack(false);scroll.addView(body,new ScrollView.LayoutParams(-1,-2));
         root.setOnApplyWindowInsetsListener((v,i)->{
             Insets s=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
@@ -317,7 +373,7 @@ abstract class Screen extends Activity {
             }
         };
         v.setContentDescription(name);v.setTooltipText(name);
-        v.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x330e8060),round(card,24),null));
+        v.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x241764ed),round(card,24),null));
         v.setOnClickListener(x->action.run());
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(44),dp(44));if(icon!=0)lp.leftMargin=dp(7);
         header.addView(v,lp);

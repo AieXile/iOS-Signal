@@ -20,6 +20,13 @@ public class CheckReleases {
         data.put("assets",assets);
         release=Releases.parse(200,data.toString());
         check(release.apk&&release.url.equals(url),"single APK");
+        String signed=file.replace(".apk","+new-signature.apk");
+        String escaped=web+"download/v4.10/"+signed.replace("+","%2B");
+        asset.put("name",signed).put("browser_download_url",escaped);
+        check(Releases.parse(200,data.toString()).url.equals(escaped),"encoded build suffix");
+        asset.put("browser_download_url",escaped.replace("%2B","%2F"));
+        check(!Releases.parse(200,data.toString()).apk,"encoded separator rejected");
+        asset.put("name",file);
         asset.put("browser_download_url","https://example.org/"+file);
         check(!Releases.parse(200,data.toString()).apk,"external URL");
         asset.put("browser_download_url",url);

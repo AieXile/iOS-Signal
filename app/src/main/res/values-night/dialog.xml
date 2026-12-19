@@ -1,0 +1,7 @@
+<resources>
+    <style name="ModuleAlert" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#90BAFF</item>
+        <item name="android:colorBackground">#1D1F23</item>
+        <item name="android:windowBackground">@drawable/dialog_surface</item>
+    </style>
+</resources>

@@ -57,6 +57,7 @@ final class StatusStyle {
             index(host,R.drawable.class,"drawable","stat_");
             index(host,R.dimen.class,"dimen","");
             index(host,R.string.class,"string","oplus_status_bar_wifi_");
+            indexFallbacks(host);
             if(entries.size()==0){error="未找到同名资源";return;}
             // Keep all callbacks dormant until the complete set is registered.
             route("getDrawable",int.class,Resources.Theme.class);
@@ -89,6 +90,45 @@ final class StatusStyle {
             String key=":"+type+"/"+name;
             if(id!=0&&(Protocol.APP+key).equals(icons.getResourceName(local)))
                 entries.put(id,new Entry(local,Protocol.SYSTEM+key));
+        }
+    }
+
+    // Additional ColorOS names vary by ROM. An absent alternative is not a failed match.
+    private void alias(Resources host,String name,int local){
+        int id=host.getIdentifier(name,"drawable",Protocol.SYSTEM);
+        if(id==0||entries.get(id)!=null)return;
+        entries.put(id,new Entry(local,Protocol.SYSTEM+":drawable/"+name));
+        total++;
+    }
+    private void indexFallbacks(Resources host){
+        for(String name:new String[]{"stat_sys_signal_null","stat_signal_noservice_lte",
+            "stat_signal_noservice_lte_os17","stat_signal_soft_noservice","stat_signal_soft_noservice_os17"})
+            alias(host,name,R.drawable.stat_signal_signal_null_lte);
+        alias(host,"stat_signal_soft_signal_stacked_primary_noservice",R.drawable.stat_signal_lte_signal_stacked_primary_noservice);
+        int[] single={R.drawable.stat_signal_signal_lte_single_0_os17,R.drawable.stat_signal_signal_lte_single_1_os17,R.drawable.stat_signal_signal_lte_single_2_os17,R.drawable.stat_signal_signal_lte_single_3_os17,R.drawable.stat_signal_signal_lte_single_4_os17};
+        int[] top={R.drawable.stat_signal_lte_signal_stacked_primary_0,R.drawable.stat_signal_lte_signal_stacked_primary_1,R.drawable.stat_signal_lte_signal_stacked_primary_2,R.drawable.stat_signal_lte_signal_stacked_primary_3,R.drawable.stat_signal_lte_signal_stacked_primary_4};
+        int[] bottom={R.drawable.stat_signal_lte_signal_stacked_secondary_0,R.drawable.stat_signal_lte_signal_stacked_secondary_1,R.drawable.stat_signal_lte_signal_stacked_secondary_2,R.drawable.stat_signal_lte_signal_stacked_secondary_3,R.drawable.stat_signal_lte_signal_stacked_secondary_4};
+        int[] wifi={R.drawable.stat_signal_wifi_signal_0_os17,R.drawable.stat_signal_wifi_signal_1_os17,R.drawable.stat_signal_wifi_signal_2_os17,R.drawable.stat_signal_wifi_signal_3_os17,R.drawable.stat_signal_wifi_signal_4_os17};
+        for(int n=0;n<=4;n++){
+            alias(host,"stat_signal_signal_lte_single_"+n,single[n]);
+            alias(host,"stat_signal_wifi_signal_"+n,wifi[n]);
+            alias(host,"stat_signal_soft_signal_stacked_primary_"+n,top[n]);
+            alias(host,"stat_signal_"+(n==0?"single":"signal")+"_stacked_novoice_"+n,top[n]);
+            alias(host,"stat_signal_single_stacked_novoice_secondary_"+n,bottom[n]);
+            for(String suffix:new String[]{"","_os17"}){
+                alias(host,"stat_signal_soft_signal_"+n+suffix,single[n]);
+                alias(host,"stat_signal_"+(n==0?"single":"signal")+"_novoice_"+n+suffix,single[n]);
+            }
+            for(String suffix:new String[]{"","_fully"}){
+                alias(host,"stat_sys_signal_"+n+suffix,single[n]);
+                alias(host,"stat_sys_signal_soft_signal_"+n+suffix,single[n]);
+            }
+        }
+        for(int n=0;n<=5;n++){
+            int local=single[Math.round(n*4f/5f)];
+            alias(host,"stat_sys_signal_5_bar_"+n,local);
+            alias(host,"stat_sys_signal_5_bar_"+n+"_fully",local);
+            alias(host,"stat_sys_signal_soft_5_bar_signal_"+n,local);
         }
     }
 

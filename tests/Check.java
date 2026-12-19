@@ -3,6 +3,7 @@ package cn.aiexile.iossignal;
 import java.util.*;
 import java.util.zip.*;
 import java.io.*;
+import static cn.aiexile.iossignal.Tuning.Option.*;
 
 public class Check {
     public int getIcon(){return 1;}
@@ -71,7 +72,33 @@ public class Check {
         }
         System.out.println("Verified "+name+" and rejected incompatible shapes");
     }
+    private static void tuning(){
+        Tuning t=new Tuning();
+        if(t.customIcons()||t.labelInset(3.5f)!=0||t.scale(SIGNAL)!=1)throw new AssertionError("default layout");
+        t.set(SIZE,150);t.set(LEFT,80);
+        if(t.clockPixels(3.5f)!=53||t.clockPixels(3.3125f)!=50)throw new AssertionError("clock measurement");
+        if(t.dp(LEFT)!=8||t.dp(SIZE)!=15||t.customIcons())throw new AssertionError("clock preset");
+        t.set(WEIGHT,901);t.set(ALL,0);t.set(SIGNAL_WIFI,101);
+        if(t.get(WEIGHT)!=0||t.customIcons())throw new AssertionError("invalid preferences");
+        t.set(WIFI_BATTERY,-20);t.set(RAT_BATTERY,10);
+        if(t.afterBattery(true,true,3.5f)!=-7||t.afterBattery(false,true,3.5f)!=3.5f||
+           t.afterBattery(false,false,3.5f)!=0)throw new AssertionError("wrong network gap");
+        for(int overall:new int[]{70,100,130})for(int single:new int[]{70,100,130}){
+            t.set(ALL,overall);t.set(SIGNAL,single);
+            if(Math.abs(t.extra(SIGNAL,100)+100-overall*single/100f)>.001f)throw new AssertionError("scale");
+            for(float d:new float[]{1,3.3125f,3.5f,4}){
+                t.set(SIGNAL_RAT,20);
+                if(Math.abs(t.labelInset(d)*t.scale(SIGNAL)-2*d)>1)throw new AssertionError("scaled label gap");
+                t.set(SIGNAL_RAT,-30);
+                if(Protocol.labelWidth("5G",d)+t.labelInset(d)<=0)throw new AssertionError("negative label");
+            }
+        }
+        t.read(o->o.initial);
+        if(t.customIcons()||t.get(SIZE)!=0||t.get(LEFT)!=0)throw new AssertionError("reset");
+        System.out.println("Clock preset, defaults, bounds, scaling and network gaps passed");
+    }
     public static void main(String[] args)throws Exception{
+        tuning();
         matching();
         for(String[] s:new String[][]{{"5G","5G"},{"5G +","5G+"},{"5G-A","5GA"},{"LTE+","4G+"},{"4G","4G"},
                 {"5G R",""},{"R",""},{"Unknown",""},{"",""},{null,""}}){
@@ -138,6 +165,15 @@ public class Check {
         String text=String.join("\n",names.values());
         compose(text);
         for(String[] shape:new String[][]{
+            {"/statusbar/policy/Clock; extends","<init>(Landroid/content/Context;Landroid/util/AttributeSet;I)V"},
+            {"/statusbar/policy/Clock; extends","getSmallTime()Ljava/lang/CharSequence;"},
+            {"/StatClock; extends","Lcom/android/systemui/statusbar/policy/Clock;"},
+            {"/StatClock; extends","onMeasure(II)V"},
+            {"/StatClock; extends","reloadStatClockDimens()V"},
+            {"/StatClock; extends","refreshWidth()V"},
+            {"/StatusIconContainer; extends","onLayout(ZIIII)V"},
+            {"/StatusIconDisplayable; extends","getVisibleState()I"},
+            {"/StatusIconDisplayable; extends","getSlot()Ljava/lang/String;"},
             {"/OplusModernStatusBarMobileView; extends","dispatchDraw(Landroid/graphics/Canvas;)V"},
             {"/OplusStatusBarMobileViewBinder$Os17Binding; extends","bindNetworkTypeText(Lcom/android/systemui/statusbar/pipeline/mobile/domain/model/OplusNetworkTypeTextModel;)V"},
             {"/OplusStatusBarMobileViewBinder$Os17Binding; extends","bindRoamingText(Z)V"}}){

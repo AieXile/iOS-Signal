@@ -22,7 +22,14 @@ public final class Main extends XposedModule {
     private volatile boolean arrowsSeen;
     private boolean initialized, textHook, arrowHook, wifiHook, vpnHook, mobileHook;
     private boolean mobileLayout, wifiLayout, mobileMismatch, wifiMismatch;
-    private final PlainMobile plain=new PlainMobile();
+    private final Tuning tuning=new Tuning();
+    private final PlainMobile plain=new PlainMobile(tuning);
+    private final StatusClock clocks=new StatusClock(tuning);
+    private final IconLayout icons=new IconLayout(tuning,this::hasLabel);
+    private boolean hasLabel(ViewGroup host){
+        PlainMobile.Row row=plain.row(host);
+        return row!=null?row.drawn:mobileViews.contains(host)&&largeOnRow(host);
+    }
     private boolean plainHook;
     private volatile boolean roamSeen;
     private Object roamState;
@@ -59,9 +66,9 @@ public final class Main extends XposedModule {
                 if(v.getId()!=View.NO_ID)try{id=v.getResources().getResourceEntryName(v.getId());}catch(Exception ignored){}
                 String token=(id+" "+type.substring(type.lastIndexOf('.')+1)).toLowerCase(Locale.ROOT);
                 if(token.contains("notificationrow")||token.contains("notificationstack")||token.contains("remoteviews"))continue;
-                if((token.contains("wifi")||token.contains("mobile")||token.contains("signal")||
+                if((id.equals("clock")||token.contains("wifi")||token.contains("mobile")||token.contains("signal")||
                     token.contains("statusiconcontainer")||token.contains("bindablestatusbar")||token.contains("vpn")||token.contains("battery"))
-                    &&seen.add(type+"#"+id)){
+                    &&seen.add(type+"#"+id+v.isShown())){
                     out.append(type).append(" #").append(id).append(" ").append(v.getWidth()).append("x")
                         .append(v.getHeight()).append(" x=").append(Math.round(v.getX())).append(" visible=").append(v.isShown());
                     if(v.getParent() instanceof View)out.append(" parent=").append(v.getParent().getClass().getSimpleName());
@@ -93,6 +100,9 @@ public final class Main extends XposedModule {
             if(wifiMismatch)lines.append("VPN 合并跳过  wifi_signal 缺失或类型不兼容\n");
             lines.append("已发现布局  堆叠组件=").append(mobileLayout).append("  Wi-Fi=").append(wifiLayout).append('\n');
             lines.append(plain.report()).append('\n');
+            lines.append("状态栏时钟=").append(clocks.count()).append("  图标容器=").append(icons.count())
+                .append("\n").append(clocks.report())
+                .append("\n布局设置  ").append(tuning.summary()).append('\n');
             lines.append("堆叠漫游入口调用=").append(roamSeen).append('\n');
             for(Map.Entry<String,String> item:hooks.entrySet()){
                 lines.append(item.getKey()).append("  ").append(item.getValue()).append('\n');
@@ -169,6 +179,9 @@ public final class Main extends XposedModule {
             arrows=prefs.getBoolean("arrows",true);
             large=prefs.getBoolean("large",true);
             inside=prefs.getBoolean("inside",false);
+            tuning.read(o->prefs.getInt(o.key,o.initial));
+            clocks.refresh();
+            icons.refresh();
             if(batteryHook)battery.setInside(inside);
             if(arrowState!=null)try{writeState.invoke(arrowState,Boolean.valueOf(arrows));}catch(Throwable e){warn(e);}
             updateMobiles();
@@ -335,7 +348,7 @@ public final class Main extends XposedModule {
         float d=host.getResources().getDisplayMetrics().density;
         // Keep the intrinsic width of the signal drawable. The host measures the
         // label or the inter-icon gap as part of its own slot before positioning.
-        int reserve=largeOnRow(host)?Protocol.labelWidth(rat,d):
+        int reserve=largeOnRow(host)?Protocol.labelWidth(rat,d)+tuning.labelInset(d):
             (wifi||wifiOnRow.contains(host))&&wifiHook&&wifiLayout?Math.round(1.5f*d):0;
         if(lp.getMarginEnd()!=base+reserve){
             lp.setMarginEnd(base+reserve);
@@ -378,7 +391,8 @@ public final class Main extends XposedModule {
             host.removeCallbacks(remeasure);
         }
         int sharedWidth(){
-            return Protocol.sharedWidth(wifiWidth,host.getResources().getDisplayMetrics().density);
+            float d=host.getResources().getDisplayMetrics().density;
+            return Protocol.sharedWidth(wifiWidth,d)+tuning.labelInset(d);
         }
         boolean waiting(){return waitUntil>SystemClock.uptimeMillis();}
         void measure(View wifiSlot){
@@ -596,10 +610,13 @@ public final class Main extends XposedModule {
                     float factor=(end-start)/(float)container.getWidth();
                     if(!(factor>0&&factor<=2))continue;
                     // Use the ROM's target, not a transient animated translation.
-                    int right=start+Math.round(((Float)x.invoke(target)+host.getWidth())*factor);
-                    int nativeWidth=Math.round((host.getWidth()-extra)*factor);
                     float d=host.getResources().getDisplayMetrics().density;
-                    int fullLabel=Math.round((shared?g.sharedWidth():Protocol.labelWidth(single==null?rat:single.label,d))*factor);
+                    float shift=icons.labelOffset(container,d);
+                    int right=start+Math.round(((Float)x.invoke(target)+host.getWidth()-shift)*factor);
+                    float scaled=factor*tuning.scale(Tuning.Option.SIGNAL);
+                    int nativeWidth=Math.round((host.getWidth()-extra)*scaled);
+                    int labelWidth=shared?g.sharedWidth():Protocol.labelWidth(single==null?rat:single.label,d)+tuning.labelInset(d);
+                    int fullLabel=Math.round(labelWidth*scaled);
                     boolean wasCompact=single==null?compact.contains(host):single.compact;
                     for(Object area:hidden)if(area instanceof Rect r&&!r.isEmpty()&&
                             Protocol.cloudOverlap(right,nativeWidth,fullLabel,r.left,r.right,wasCompact?Math.round(d):0)){
@@ -661,6 +678,8 @@ public final class Main extends XposedModule {
                 Gap g=gapOf(host);
                 if(g!=null&&g.managed&&(g.measuredWifi||g.reserved==0))return result;
                 float available=host.getWidth()-start;
+                int inset=tuning.labelInset(d);
+                start+=inset;available-=inset;
                 if(available<18*d)return result;
                 if(labelPaint==null)labelPaint=new KeyMark.Generation();
                 int color=tint(host,null);
@@ -821,6 +840,28 @@ public final class Main extends XposedModule {
         });
         Log.i(TAG,"Wi-Fi corner ready");
     }
+    private void setupClock(ClassLoader cl)throws Exception{
+        Class<?> type=Class.forName(PKG+".statusbar.policy.Clock",false,cl).asSubclass(TextView.class);
+        hook(type.getDeclaredConstructor(Context.class,android.util.AttributeSet.class,int.class)).intercept(chain->{
+            Object result=chain.proceed();
+            try{clocks.watch((TextView)chain.getThisObject());}catch(Throwable e){warn(e);}
+            return result;
+        });
+        hook(Match.instance(type,true,"getSmallTime",CharSequence.class)).intercept(chain->{
+            Object result=chain.proceed();
+            try{clocks.apply((TextView)chain.getThisObject());}catch(Throwable e){warn(e);}
+            return result;
+        });
+    }
+    private void setupIcons(ClassLoader cl)throws Exception{
+        Class<?> row=Class.forName(PKG+".statusbar.phone.StatusIconContainer",false,cl).asSubclass(ViewGroup.class);
+        icons.resolve(cl);
+        hook(Match.instance(row,true,"onLayout",void.class,boolean.class,int.class,int.class,int.class,int.class)).intercept(chain->{
+            Object result=chain.proceed();
+            try{icons.observe((ViewGroup)chain.getThisObject());}catch(Throwable e){warn(e);}
+            return result;
+        });
+    }
     private void setupBattery(ClassLoader cl)throws Exception{
         Battery b=new Battery(cl);
         hook(b.drawContent).intercept(chain->{
@@ -871,6 +912,9 @@ public final class Main extends XposedModule {
                 }
             });
             batteryHook=install("电池布局",cl,this::setupBattery);
+            install("状态栏时钟",cl,this::setupClock);
+            install("ColorOS 时钟测量",cl,loader->clocks.installMeasure(this,loader));
+            install("图标大小与间距",cl,this::setupIcons);
             install("Compose 动态开关",cl,this::setupState);
             textHook=install("制式文字",cl,this::setupText);
             install("堆叠漫游 R",cl,this::setupRoaming);

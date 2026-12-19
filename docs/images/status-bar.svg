@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="192" viewBox="0 0 960 192" role="img" aria-labelledby="title desc">
+  <title id="title">双卡 Wi-Fi 和 5G 状态栏效果示意</title>
+  <desc id="desc">浅色的 Wi-Fi 场景显示电池内充电闪电，深色的移动数据场景显示大号 5G。</desc>
+  <defs>
+    <linearGradient id="day" x2="1" y2=".2">
+      <stop stop-color="#eaf3ff"/><stop offset="1" stop-color="#c9deff"/>
+    </linearGradient>
+    <linearGradient id="night" x2="1" y2=".2">
+      <stop stop-color="#1e3358"/><stop offset="1" stop-color="#101929"/>
+    </linearGradient>
+    <g id="dual" fill="currentColor">
+      <rect x=".44" y="5.03" width="3.12" height="4.38" rx="1.56"/>
+      <rect x="5.44" y="4.09" width="3.12" height="5.32" rx="1.56"/>
+      <rect x="10.44" y="2.84" width="3.12" height="6.57" rx="1.56"/>
+      <rect x="15.44" y="1.59" width="3.12" height="7.82" rx="1.56"/>
+      <circle cx="2" cy="12.7" r="1.65"/><circle cx="7" cy="12.7" r="1.65"/>
+      <circle cx="12" cy="12.7" r="1.65"/><circle cx="17" cy="12.7" r="1.65"/>
+    </g>
+    <g id="battery" fill="currentColor">
+      <rect x="0" y="0" width="28" height="16" rx="5"/>
+      <path d="M29.3 5 Q32.8 8 29.3 11Z"/>
+    </g>
+  </defs>
+  <rect width="472" height="192" rx="24" fill="url(#day)"/>
+  <rect x="488" width="472" height="192" rx="24" fill="url(#night)"/>
+  <g font-family="system-ui, sans-serif" font-weight="700">
+    <g transform="translate(34 96) scale(2)" fill="#122546" color="#122546">
+      <text y="5.5" font-size="16" letter-spacing="-.5">18:40</text>
+      <use href="#dual" x="119" y="-8"/>
+      <g transform="translate(144 -7.5)">
+        <path d="M1.11 4.7C5.66 .38 12.84 .38 17.39 4.7C18.26 5.57 16.89 7.51 15.74 6.38C12.08 3.01 6.42 3.01 2.76 6.38C1.61 7.51 .24 5.57 1.11 4.7Z"/>
+        <path d="M4.17 7.79C7.03 5.3 11.48 5.3 14.33 7.79C15.4 8.81 13.82 10.56 12.68 9.53C10.75 7.93 7.75 7.93 5.82 9.53C4.68 10.56 3.1 8.81 4.17 7.79Z"/>
+        <path d="M7.24 11.1Q9.25 9.48 11.26 11.1Q12.1 11.8 11.31 12.54L10.32 13.48Q9.25 14.54 8.18 13.48L7.19 12.54Q6.4 11.8 7.24 11.1Z"/>
+      </g>
+      <use href="#battery" x="169" y="-8" opacity=".32"/>
+      <path fill="#16a45c" d="M188-8H174Q169-8 169-3V3Q169 8 174 8H188Z"/>
+      <text x="171" y="4.3" fill="white" font-size="12">67</text>
+      <path fill="white" d="M194-6L187.8 1H191L189 6L195.5-1H192.3Z"/>
+    </g>
+    <g transform="translate(522 96) scale(2)" fill="white" color="white">
+      <text y="5.5" font-size="16" letter-spacing="-.5">18:40</text>
+      <use href="#dual" x="119" y="-8"/>
+      <text x="143" y="5.2" font-size="14.4" letter-spacing="-.4">5G</text>
+      <use href="#battery" x="169" y="-8" opacity=".42"/>
+      <path d="M192-8H174Q169-8 169-3V3Q169 8 174 8H192Z"/>
+      <text x="175" y="4.4" fill="#121e33" font-size="12">82</text>
+    </g>
+  </g>
+</svg>

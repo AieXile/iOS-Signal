@@ -60,6 +60,13 @@ class CheckStyle {
                 && !drawables.contains("drawable/stat_charge_wireless_reverse"), "Unexpected status bar resource set");
         require("\"iOS 27 状态栏\"".equals(all.get("string/title")), "Unexpected app title");
 
+        for (var name : new String[]{"stat_signal_signal_null_lte", "stat_signal_lte_signal_stacked_primary_noservice"}) {
+            String xml = xmlTree(aapt2, apk, all.get("drawable/" + name));
+            String path = xml.lines().filter(line -> line.contains(":pathData(")).findFirst().orElse("").split(" \\(Raw:", 2)[0];
+            require(xml.contains("=#40000000") && path.chars().filter(ch -> ch == 'M').count() == 4
+                    && path.split("a1.55,", -1).length == 9, "Expected four muted dots in " + name);
+        }
+
         try (var app = new ZipFile(Path.of(apk).toFile())) {
             for (String name : new String[]{"java_init.list", "module.prop", "scope.list"}) {
                 require(app.getEntry("META-INF/xposed/" + name) != null, "Missing LSPosed metadata: " + name);

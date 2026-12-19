@@ -1,10 +1,20 @@
+import java.net.URI
 import com.android.build.api.artifact.SingleArtifact
 
 plugins {
     id("com.android.application") version "9.5.0"
 }
 
+val presetEndpoint = providers.gradleProperty("presetEndpoint")
+    .orElse("https://www.aiexile.top/ios-status/v1/presets").get()
+val endpoint = URI(presetEndpoint)
+require(endpoint.scheme == "https" && endpoint.host != null && endpoint.userInfo == null &&
+        endpoint.query == null && endpoint.fragment == null && endpoint.path.endsWith("/v1/presets")) {
+    "presetEndpoint must be a public HTTPS URL ending in /v1/presets"
+}
+
 android {
+    buildFeatures { buildConfig = true }
     namespace = "cn.aiexile.iossignal"
     compileSdk {
         version = release(37) { minorApiLevel = 0 }
@@ -15,8 +25,9 @@ android {
         applicationId = "cn.aiexile.iossignal"
         minSdk = 33
         targetSdk = 37
-        versionCode = 39
-        versionName = "4.1.1"
+        buildConfigField("String", "PRESET_ENDPOINT", "\"$presetEndpoint\"")
+        versionCode = 50
+        versionName = "5.0.0"
     }
 
     compileOptions {
@@ -49,6 +60,8 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("debug")
         description = "Verify the status bar resources and LSPosed metadata in the debug APK."
         inputs.dir(apkDirectory)
         inputs.file(styleCheckSource)
+        systemUi.orNull?.let { inputs.file(rootProject.file(it)) }
+        styleReference.orNull?.let { inputs.file(rootProject.file(it)) }
         doFirst {
             val apk = apkLoader.load(apkDirectory.get())!!.elements.single().outputFile
             val windows = System.getProperty("os.name").startsWith("Windows")

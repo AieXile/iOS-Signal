@@ -1,4 +1,5 @@
 /build/
+/local-systemui/
 /app/build/
 /.gradle/
 /.idea/
@@ -14,3 +15,13 @@
 *.keystore
 *.local
 .env*
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Local operator notes, deployment workspace and signing material
+/AGENTS.md
+/community/
+/signing/
+*.dpapi
+*.pfx

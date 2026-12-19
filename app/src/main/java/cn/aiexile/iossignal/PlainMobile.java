@@ -8,6 +8,8 @@ import java.util.*;
 
 /** ColorOS 17 non-stacked signal. All mutable display state belongs to one host/SIM. */
 final class PlainMobile {
+    private final Tuning tuning;
+    PlainMobile(Tuning tuning){this.tuning=tuning;}
     private final Map<ViewGroup,WeakReference<Row>> rows=new WeakHashMap<>();
     private final Map<TextView,String> models=new WeakHashMap<>();
     private final Set<ViewGroup> unsupported=Collections.newSetFromMap(new WeakHashMap<>());
@@ -81,7 +83,7 @@ final class PlainMobile {
         String label="";
         int reserved;
         private int base;
-        private boolean drawn;
+        boolean drawn;
         private int color;
         Row(ViewGroup host,ViewGroup group){
             this.host=host;this.group=group;
@@ -140,7 +142,7 @@ final class PlainMobile {
             try{
                 String next=current();
                 int tint=text==null?0:text.getCurrentTextColor();
-                int width=next.isEmpty()||compact?0:Protocol.labelWidth(next,density());
+                int width=next.isEmpty()||compact?0:Protocol.labelWidth(next,density())+tuning.labelInset(density());
                 reserve(width);
                 boolean ready=width>0&&host.getWidth()-group.getRight()>=width&&group.getWidth()>0;
                 mask(ready);
@@ -159,7 +161,8 @@ final class PlainMobile {
             for(Mask m:activity)arrowSeen|=m.present()&&m.view.isShown()&&((ImageView)m.view).getDrawable()!=null;
             if(!drawn||reserved==0||compact||host.getWidth()-group.getRight()<reserved)return;
             if(painter==null)painter=new KeyMark.Generation();
-            painter.drawFitted(canvas,label,group.getRight(),reserved,host.getHeight()*.5f,density(),color);
+            int inset=tuning.labelInset(density());
+            painter.drawFitted(canvas,label,group.getRight()+inset,reserved-inset,host.getHeight()*.5f,density(),color);
             largeSeen=true;
         }
     }

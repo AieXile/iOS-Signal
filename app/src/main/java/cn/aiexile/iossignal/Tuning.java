@@ -1,0 +1,61 @@
+package cn.aiexile.iossignal;
+
+/** Integer preferences. Distances and text sizes are stored in tenths of a dp. */
+final class Tuning {
+    enum Option {
+        SIZE("时钟大小",0,300,0), WEIGHT("字体粗细",0,900,0),
+        TOP("上边距",0,300,0), BOTTOM("下边距",0,300,0),
+        LEFT("左边距",0,300,0), RIGHT("右边距",0,300,0),
+        ALL("整体大小",70,130,100), SIGNAL("信号",70,130,100),
+        WIFI("Wi-Fi",70,130,100), BATTERY("电池",70,130,100),
+        SIGNAL_WIFI("信号与 Wi-Fi",-30,100,0), WIFI_BATTERY("Wi-Fi 与电池",-30,100,0),
+        SIGNAL_RAT("信号与大号制式",-30,100,0), RAT_BATTERY("大号制式与电池",-30,100,0);
+
+        final String title,key;
+        final int min,max,initial;
+        Option(String title,int min,int max,int initial){
+            this.title=title;this.min=min;this.max=max;this.initial=initial;
+            key="tune_"+name();
+        }
+        int valid(int value){
+            if(value<min||value>max)return initial;
+            return value;
+        }
+        String display(int value){
+            if(initial==100)return value+"%";
+            if(value==0)return "默认";
+            if(this==WEIGHT)return Integer.toString(value);
+            return String.format(java.util.Locale.ROOT,"%.1f dp",value/10f);
+        }
+    }
+    private final int[] values=new int[Option.values().length];
+    Tuning(){for(Option o:Option.values())set(o,o.initial);}
+    void read(java.util.function.ToIntFunction<Option> source){
+        for(Option o:Option.values())set(o,source.applyAsInt(o));
+    }
+    String summary(){
+        StringBuilder s=new StringBuilder();
+        for(Option o:Option.values())if(get(o)!=o.initial)
+            s.append(o.title).append(" ").append(o.display(get(o))).append("  ");
+        return s.length()==0?"全部默认":s.toString().trim();
+    }
+    boolean customIcons(){
+        return scale(Option.SIGNAL)!=1||scale(Option.WIFI)!=1||scale(Option.BATTERY)!=1||
+            get(Option.SIGNAL_WIFI)!=0||get(Option.WIFI_BATTERY)!=0||
+            get(Option.SIGNAL_RAT)!=0||get(Option.RAT_BATTERY)!=0;
+    }
+    int get(Option o){return values[o.ordinal()];}
+    void set(Option o,int value){values[o.ordinal()]=o.valid(value);}
+    float dp(Option o){return get(o)/10f;}
+    int clockPixels(float density){return get(Option.SIZE)==0?0:Math.max(1,Math.round(dp(Option.SIZE)*density));}
+    float scale(Option o){return get(Option.ALL)*get(o)/10000f;}
+    int labelInset(float density){
+        // The original label starts 4.1 dp into the slot. Don't draw over the bars.
+        return Math.round(Math.max(-3.6f,dp(Option.SIGNAL_RAT)/scale(Option.SIGNAL))*density);
+    }
+    // Work from the right edge. Every preceding icon inherits the change in occupied width.
+    float extra(Option o,int width){return (scale(o)-1f)*width;}
+    float afterBattery(boolean wifi,boolean label,float density){
+        return density*(wifi?dp(Option.WIFI_BATTERY):label?dp(Option.RAT_BATTERY):0);
+    }
+}
