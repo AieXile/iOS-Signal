@@ -26,8 +26,8 @@ android {
         minSdk = 33
         targetSdk = 37
         buildConfigField("String", "PRESET_ENDPOINT", "\"$presetEndpoint\"")
-        versionCode = 50
-        versionName = "5.0.0"
+        versionCode = 51
+        versionName = "5.0.1"
     }
 
     compileOptions {

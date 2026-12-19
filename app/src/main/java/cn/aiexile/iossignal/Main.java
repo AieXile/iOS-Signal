@@ -9,6 +9,7 @@ import android.util.Log;
 import android.view.*;
 import android.widget.*;
 import io.github.libxposed.api.XposedModule;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.*;
@@ -66,7 +67,7 @@ public final class Main extends XposedModule {
                 if(v.getId()!=View.NO_ID)try{id=v.getResources().getResourceEntryName(v.getId());}catch(Exception ignored){}
                 String token=(id+" "+type.substring(type.lastIndexOf('.')+1)).toLowerCase(Locale.ROOT);
                 if(token.contains("notificationrow")||token.contains("notificationstack")||token.contains("remoteviews"))continue;
-                if((id.equals("clock")||token.contains("wifi")||token.contains("mobile")||token.contains("signal")||
+                if((id.equals("clock")||id.equals("qs_footer_clock")||id.equals("oplus_qs_clock")||token.contains("wifi")||token.contains("mobile")||token.contains("signal")||
                     token.contains("statusiconcontainer")||token.contains("bindablestatusbar")||token.contains("vpn")||token.contains("battery"))
                     &&seen.add(type+"#"+id+v.isShown())){
                     out.append(type).append(" #").append(id).append(" ").append(v.getWidth()).append("x")
@@ -862,6 +863,69 @@ public final class Main extends XposedModule {
             return result;
         });
     }
+    private void setupMirrors(ClassLoader cl)throws Exception{
+        Class<?> frame=Class.forName("com.oplus.systemui.seamless.widget.StatusBarFakeFrame",false,cl)
+            .asSubclass(ViewGroup.class);
+        Method source=Match.instance(frame,true,"getMView",View.class);
+        source.setAccessible(true);
+        // Both simple and separate shades bind the real status bar before sizing the mirror.
+        hook(Match.instance(frame,true,"bindRealView",void.class)).intercept(chain->{
+            if(tuning.customIcons()||tuning.customClock())try{
+                View view=(View)source.invoke(chain.getThisObject());
+                if(view!=null){
+                    icons.prepareMirror(view);
+                    if(tuning.customClock()&&view.getId()!=View.NO_ID&&
+                            view.getId()==view.getResources().getIdentifier("clock_for_fake","id",PKG)){
+                        int id=view.getResources().getIdentifier("clock","id",PKG);
+                        if(id!=0&&view.findViewById(id) instanceof TextView clock)clocks.apply(clock);
+                    }
+                }
+            }catch(Throwable e){warn(e);}
+            return chain.proceed();
+        });
+    }
+    private void setupClockMotion(ClassLoader cl,boolean simple)throws Exception{
+        Class<?> owner=Match.owner(cl,simple?"com.oplus.systemui.separate.OplusSimpleQSFakeController":
+                "com.oplus.systemui.qs.fake.OplusQSFakeStatusController");
+        Method update=simple?owner.getDeclaredMethod("access$updateFakeToStatusBarTranslation",owner):
+                Match.instance(owner,true,"updateElementTranslation",void.class);
+        Field container=owner.getDeclaredField(simple?"fakeClockViewContainer":"fakeClockContainer");
+        Field distance=owner.getDeclaredField(simple?"fakeToClockTranslationX":"clockTranslationX");
+        if(Modifier.isStatic(update.getModifiers())!=simple||update.getReturnType()!=void.class||
+                !ViewGroup.class.isAssignableFrom(container.getType())||distance.getType()!=float.class||
+                Modifier.isStatic(container.getModifiers())||Modifier.isStatic(distance.getModifiers()))
+            throw new NoSuchMethodException(owner.getName()+" clock motion");
+        Class<?> frame=Match.owner(cl,"com.oplus.systemui.seamless.widget.StatusBarFakeFrame");
+        Method source=Match.instance(frame,true,"getMView",View.class);
+        source.setAccessible(true);
+        container.setAccessible(true);
+        distance.setAccessible(true);
+        hook(update).intercept(chain->{
+            Object result=chain.proceed();
+            if(tuning.get(Tuning.Option.LEFT)==0)return result;
+            try{
+                Object controller=simple?chain.getArg(0):chain.getThisObject();
+                ViewGroup mirror=(ViewGroup)container.get(controller);
+                if(mirror==null||mirror.getLayoutDirection()!=View.LAYOUT_DIRECTION_LTR)return result;
+                for(int i=0;i<mirror.getChildCount();i++){
+                    View child=mirror.getChildAt(i);
+                    if(!frame.isInstance(child)||!(source.invoke(child) instanceof View real))continue;
+                    int id=real.getResources().getIdentifier("clock","id",PKG);
+                    if(id==0||!(real.findViewById(id) instanceof TextView clock))continue;
+                    // ColorOS just rebuilt both values from the stock start padding.
+                    // Anchor the scaled digits and the crossfade to the same point.
+                    float start=clock.getPaddingLeft();
+                    float shift=start-mirror.getPivotX();
+                    if(shift!=0){
+                        distance.setFloat(controller,distance.getFloat(controller)+(simple?shift:-shift));
+                        mirror.setPivotX(start);
+                    }
+                    break;
+                }
+            }catch(Throwable e){warn(e);}
+            return result;
+        });
+    }
     private void setupBattery(ClassLoader cl)throws Exception{
         Battery b=new Battery(cl);
         hook(b.drawContent).intercept(chain->{
@@ -914,7 +978,11 @@ public final class Main extends XposedModule {
             batteryHook=install("电池布局",cl,this::setupBattery);
             install("状态栏时钟",cl,this::setupClock);
             install("ColorOS 时钟测量",cl,loader->clocks.installMeasure(this,loader));
+            install("下拉时钟测量",cl,loader->clocks.installHeader(this,loader));
             install("图标大小与间距",cl,this::setupIcons);
+            install("下拉无缝过渡",cl,this::setupMirrors);
+            install("分离式时钟过渡",cl,loader->setupClockMotion(loader,true));
+            install("合并式时钟过渡",cl,loader->setupClockMotion(loader,false));
             install("Compose 动态开关",cl,this::setupState);
             textHook=install("制式文字",cl,this::setupText);
             install("堆叠漫游 R",cl,this::setupRoaming);

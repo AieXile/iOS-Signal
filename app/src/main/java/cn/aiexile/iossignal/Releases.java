@@ -5,12 +5,15 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import org.json.*;
 
 final class Releases {
     private static final String REPO="AieXile/iOS-Signal";
     private static final String API="https://api.github.com/repos/"+REPO+"/releases/latest";
     private static final String WEB="https://github.com/"+REPO+"/releases/";
+    private static final String TAG="[vV]?[0-9]{1,9}(\\.[0-9]{1,9}){0,3}";
+    private static final String APK="[A-Za-z0-9_+-][A-Za-z0-9._+-]*\\.apk";
     final String version,url,error;
     final boolean apk;
 
@@ -19,6 +22,18 @@ final class Releases {
     }
     private static Releases failure(String message){
         return new Releases(null,null,false,message);
+    }
+    static boolean shouldCheck(boolean manual,String lastDay,LocalDate today){
+        return manual||!today.toString().equals(lastDay);
+    }
+    static Releases cachedUpdate(String url,String installed){
+        if(url==null||!url.startsWith(WEB))return null;
+        String[] parts=url.substring(WEB.length()).split("/",-1);
+        boolean apk=parts.length==3&&parts[0].equals("download")&&parts[2].replace("%2B","+").matches(APK);
+        if(!apk&&!(parts.length==2&&parts[0].equals("tag")))return null;
+        if(!parts[1].matches(TAG))return null;
+        Releases result=new Releases(parts[1].replaceFirst("^[vV]",""),url,apk,null);
+        return result.newerThan(installed)?result:null;
     }
     boolean newerThan(String installed){
         if(version==null)return false;
@@ -37,7 +52,7 @@ final class Releases {
         JSONObject data=new JSONObject(json);
         String tag=data.optString("tag_name","");
         if(data.optBoolean("draft")||data.optBoolean("prerelease")||
-            !tag.matches("[vV]?[0-9]{1,9}(\\.[0-9]{1,9}){0,3}"))
+            !tag.matches(TAG))
             return failure("未找到可识别的正式版");
         String version=tag.replaceFirst("^[vV]","");
         JSONArray assets=data.optJSONArray("assets");
@@ -45,7 +60,7 @@ final class Releases {
         for(int i=0;assets!=null&&i<assets.length();i++){
             JSONObject asset=assets.getJSONObject(i);
             String name=asset.optString("name","");
-            if(!"uploaded".equals(asset.optString("state"))||!name.matches("[A-Za-z0-9_+-][A-Za-z0-9._+-]*\\.apk"))continue;
+            if(!"uploaded".equals(asset.optString("state"))||!name.matches(APK))continue;
             String url=WEB+"download/"+tag+"/"+name;
             // GitHub encodes the '+' in a build suffix as %2B in its asset URL.
             String published=asset.optString("browser_download_url");

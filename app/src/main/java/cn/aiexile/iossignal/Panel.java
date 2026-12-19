@@ -12,7 +12,7 @@ import static cn.aiexile.iossignal.Tuning.Option.*;
 
 public final class Panel extends Screen {
     Switch hide,merge,arrows,large,inside,style;
-    TextView status,styleNote;
+    TextView status,styleNote,update;
     Preview preview;
     final Tuning tuning=new Tuning();
     Adjustments adjustments;
@@ -81,6 +81,19 @@ public final class Panel extends Screen {
         }catch(Throwable t){status.setText("请检查 LSPosed 服务");}finally{loading=false;}
     }
     @Override void refreshPage(){load();}
+    @Override protected void onResume(){
+        super.onResume();
+        refreshUpdate();
+        checkRelease(false);
+    }
+    void refreshUpdate(){
+        Releases release=Releases.cachedUpdate(local.getString("releaseUrl",null),Protocol.VERSION);
+        update.setVisibility(release==null?View.GONE:View.VISIBLE);
+        if(release!=null){
+            update.setText("发现新版本 v"+release.version+"  ·  查看更新  ›");
+            update.setOnClickListener(v->showRelease(release));
+        }
+    }
     @Override void onResult(boolean ok,String message){
         load();
         if(!ok&&matched<0){
@@ -95,6 +108,9 @@ public final class Panel extends Screen {
         tool("关于项目",1,()->open(false));
         tool("重启作用域",2,this::restart);
         LinearLayout l=body;
+        update=pill("",15);update.setTextColor(blue);update.setMinHeight(dp(48));
+        update.setBackground(new RippleDrawable(ColorStateList.valueOf(0x241764ed),round(card,16),null));
+        update.setVisibility(View.GONE);add(l,update,-1,13);
         LinearLayout sheet=stack(false);sheet.setPadding(dp(18),dp(15),dp(18),dp(15));sheet.setBackground(round(card,22));
         String[] samples={"Wi-Fi + VPN","Wi-Fi","移动数据 · 5G","移动数据 · 4G","Wi-Fi + 移动数据","移动数据 · 4G+","移动数据 · 5G+","移动数据 · 5GA","无 SIM 卡 · Wi-Fi","无 SIM 卡 · 离线","无服务 · Wi-Fi","无服务 · 离线"};
         LinearLayout top=stack(true);top.setGravity(Gravity.CENTER_VERTICAL);

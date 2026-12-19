@@ -10,6 +10,7 @@ import io.github.libxposed.service.*;
 import java.util.*;
 import java.lang.ref.WeakReference;
 import java.text.SimpleDateFormat;
+import java.time.LocalDate;
 
 abstract class Screen extends Activity {
     static volatile XposedService service;
@@ -40,17 +41,8 @@ abstract class Screen extends Activity {
     };
     private final Runnable timeout=()->failed("系统界面未响应，请检查作用域和 LSPosed 安全模式，避免连续重启");
     private static volatile boolean rootBusy;
-    private boolean restartBlocked(){
-        if(rootBusy){toast("正在重启系统界面");return true;}
-        long elapsed=SystemClock.elapsedRealtime()-local.getLong("restartAt",-120000L);
-        if(elapsed>=0&&elapsed<120000L){
-            toast("连续重启可能触发 LSPosed 安全模式，请等 "+((120999L-elapsed)/1000L)+" 秒");
-            return true;
-        }
-        return false;
-    }
     private void rootRestart(){
-        if(restartBlocked())return;
+        if(rootBusy){toast("正在重启系统界面");return;}
         rootBusy=true;
         new Thread(()->{
             // Fixed command, no intent extras, user input or package arguments.
@@ -64,7 +56,6 @@ abstract class Screen extends Activity {
                     "if [ -n \"$n\" ] && [ \"$n\" != \"$p\" ]; then exit 0; fi; done; exit 4").start();
                 if(!proc.waitFor(35,java.util.concurrent.TimeUnit.SECONDS)){proc.destroy();result="Root 请求超时";}
                 else if(proc.exitValue()==0||proc.exitValue()==4){
-                    local.edit().putLong("restartAt",SystemClock.elapsedRealtime()).apply();
                     result=proc.exitValue()==0?"系统界面已重启":"未能确认系统界面已启动";
                 }
                 else if(proc.exitValue()==2||proc.exitValue()==3)result="未找到唯一的系统界面进程，已取消";
@@ -200,41 +191,45 @@ abstract class Screen extends Activity {
         window.setLayout(Math.min(dp(370),getWindowManager().getCurrentWindowMetrics().getBounds().width()-dp(40)),-2);
     }
     void restart(){
-        if(restartBlocked())return;
-        confirm("重启系统界面？","使用 Root 重启系统界面，状态栏、导航栏和锁屏会短暂刷新。频繁重启可能触发 LSPosed 安全模式，建议全部调整完成后再重启。应用内两次重启至少间隔 2 分钟。","重启系统界面",this::rootRestart);
+        if(rootBusy){toast("正在重启系统界面");return;}
+        confirm("重启系统界面？","使用 Root 重启系统界面，状态栏、导航栏和锁屏会短暂刷新。频繁重启可能触发 LSPosed 安全模式，建议全部调整完成后再重启。","重启系统界面",this::rootRestart);
     }
     void open(boolean collect){startActivity(new Intent(this,Details.class).putExtra("collect",collect));}
     private static boolean checkingRelease,manualRelease;
     void checkRelease(boolean manual){
+        LocalDate today=LocalDate.now();
+        if(!Releases.shouldCheck(manual,local.getString("releaseDay",""),today))return;
         if(manual){
             manualRelease=true;
             toast("正在检查 GitHub 最新版本…");
-        }else{
-            long elapsed=System.currentTimeMillis()-local.getLong("releaseChecked",0);
-            if(elapsed>=0&&elapsed<6*60*60*1000L)return;
         }
         if(checkingRelease)return;
         checkingRelease=true;
+        SharedPreferences prefs=local;
+        prefs.edit().putString("releaseDay",today.toString()).apply();
         new Thread(()->{
             Releases result=Releases.latest();
-            // The user may move from the home screen to About during the request.
             new Handler(Looper.getMainLooper()).post(()->{
                 boolean requested=manualRelease;
                 checkingRelease=manualRelease=false;
+                // Save even if the user left the app. A failed check keeps the previous update.
+                if(result.error==null){
+                    prefs.edit().putString("releaseUrl",result.newerThan(Protocol.VERSION)?result.url:null).apply();
+                }
                 Screen page=active.get();
-                if(page!=null&&page.visible&&!page.isFinishing()&&!page.isDestroyed())
-                    page.showRelease(result,requested);
+                if(page==null||!page.visible||page.isFinishing()||page.isDestroyed())return;
+                if(page instanceof Panel panel)panel.refreshUpdate();
+                if(requested)page.showRelease(result);
             });
         },"ReleaseCheck").start();
     }
-    private void showRelease(Releases result,boolean manual){
+    void showRelease(Releases result){
         if(result.error!=null){
-            if(manual)toast(result.error);
+            toast(result.error);
             return;
         }
-        local.edit().putLong("releaseChecked",System.currentTimeMillis()).apply();
         if(!result.newerThan(Protocol.VERSION)){
-            if(manual)toast("暂无新版本 · 当前版本 v"+Protocol.VERSION);
+            toast("暂无新版本 · 当前版本 v"+Protocol.VERSION);
             return;
         }
         confirm("发现新版本 v"+result.version,
@@ -259,7 +254,6 @@ abstract class Screen extends Activity {
         super.onResume();visible=true;active=new WeakReference<>(this);
         registerReceiver(receiver,new IntentFilter(Protocol.RESPONSE),Context.RECEIVER_EXPORTED);
         refreshPage();scheduleCheck();
-        if(this instanceof Panel)checkRelease(false);
     }
     @Override protected void onPause(){
         visible=false;pending="";mode=AUTO;main.removeCallbacksAndMessages(null);

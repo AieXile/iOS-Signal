@@ -39,6 +39,10 @@ final class Tuning {
             s.append(o.title).append(" ").append(o.display(get(o))).append("  ");
         return s.length()==0?"全部默认":s.toString().trim();
     }
+    boolean customClock(){
+        return get(Option.SIZE)!=0||get(Option.WEIGHT)!=0||get(Option.LEFT)!=0||
+            get(Option.RIGHT)!=0||get(Option.TOP)!=0||get(Option.BOTTOM)!=0;
+    }
     boolean customIcons(){
         return scale(Option.SIGNAL)!=1||scale(Option.WIFI)!=1||scale(Option.BATTERY)!=1||
             get(Option.SIGNAL_WIFI)!=0||get(Option.WIFI_BATTERY)!=0||

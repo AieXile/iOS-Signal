@@ -32,20 +32,50 @@ final class IconLayout {
     float labelOffset(ViewGroup container,float density){
         WeakReference<Row> ref=rows.get(container);
         Row row=ref==null?null:ref.get();
-        if(row==null||!row.meter.isShown())return 0;
+        if(row==null||!row.hasBattery())return 0;
         return tuning.extra(BATTERY,row.meter.getWidth())+tuning.afterBattery(false,true,density);
+    }
+    private static boolean named(View v,String name){
+        int id=v.getResources().getIdentifier(name,"id",Protocol.SYSTEM);
+        return id!=0&&v.getId()==id;
     }
     void observe(ViewGroup container){
         if(rows.containsKey(container)||!(container.getParent() instanceof LinearLayout parent))return;
-        int id=container.getResources().getIdentifier("system_icons","id",Protocol.SYSTEM);
-        if(id==0||parent.getId()!=id)return;
-        int batteryId=container.getResources().getIdentifier("battery","id",Protocol.SYSTEM);
-        View meter=parent.findViewById(batteryId);
-        if(meter==null||meter.getParent()!=parent)return;
-        Row row=new Row(container,meter);
+        if(!named(container,"statusIcons"))return;
+        // In quick_qs_status_icons the battery is a sibling of the icons strip.
+        ViewGroup root;
+        String battery;
+        if(named(parent,"system_icons")){
+            root=parent;
+            battery="battery";
+        }else if(named(parent,"icons")&&parent.getParent() instanceof ViewGroup header
+                &&named(header,"quick_qs_status_icons")){
+            root=header;
+            battery="batteryRemainingIcon";
+        }else if(named(parent,"hover_system_icons_container")){
+            // The combined header has an icon strip without a battery.
+            root=parent;
+            battery=null;
+        }else return;
+        View meter=null;
+        if(battery!=null){
+            int id=root.getResources().getIdentifier(battery,"id",Protocol.SYSTEM);
+            if(id==0)return;
+            meter=root.findViewById(id);
+            if(meter==null||meter.getParent()!=root)return;
+        }
+        Row row=new Row(container,parent,root,meter);
         rows.put(container,new WeakReference<>(row));
         container.addOnAttachStateChangeListener(row);
         row.refresh();
+    }
+    void prepareMirror(View source){
+        if(!tuning.customIcons()||!named(source,"status_bar_end_side_container_for_fake"))return;
+        int id=source.getResources().getIdentifier("statusIcons","id",Protocol.SYSTEM);
+        if(id==0||!(source.findViewById(id) instanceof ViewGroup container))return;
+        WeakReference<Row> ref=rows.get(container);
+        Row row=ref==null?null:ref.get();
+        if(row!=null&&row.listening)row.onPreDraw();
     }
     void refresh(){
         for(WeakReference<Row> ref:rows.values()){
@@ -79,23 +109,41 @@ final class IconLayout {
         }
     }
     private final class Row implements View.OnAttachStateChangeListener,ViewTreeObserver.OnPreDrawListener {
-        final ViewGroup container;
+        final ViewGroup container,parent,root;
         final View meter;
         final Map<View,Transform> applied=new WeakHashMap<>();
         int margin,frame;
-        boolean listening;
-        Row(ViewGroup container,View meter){this.container=container;this.meter=meter;}
-        public void onViewAttachedToWindow(View v){refresh();}
+        boolean listening,restoreClip;
+        Row(ViewGroup container,ViewGroup parent,ViewGroup root,View meter){
+            this.container=container;this.parent=parent;this.root=root;this.meter=meter;
+        }
+        boolean sameRow(){
+            return container.getParent()==parent&&(root==parent||parent.getParent()==root)
+                &&(meter==null||meter.getParent()==root);
+        }
+        boolean hasBattery(){return meter!=null&&meter.getVisibility()==View.VISIBLE&&meter.getWidth()>0;}
+        public void onViewAttachedToWindow(View v){
+            if(sameRow()){refresh();return;}
+            container.removeOnAttachStateChangeListener(this);
+            rows.remove(container);
+            observe(container);
+        }
         public void onViewDetachedFromWindow(View v){stop();}
         void refresh(){
             if(!tuning.customIcons()){stop();return;}
             if(!container.isAttachedToWindow())return;
-            if(!listening){container.getViewTreeObserver().addOnPreDrawListener(this);listening=true;}
+            if(!listening){
+                restoreClip=container.getClipChildren();
+                if(restoreClip)container.setClipChildren(false);
+                container.getViewTreeObserver().addOnPreDrawListener(this);
+                listening=true;
+            }
             container.requestLayout();container.invalidate();
         }
         void stop(){
             if(listening&&container.getViewTreeObserver().isAlive())
                 container.getViewTreeObserver().removeOnPreDrawListener(this);
+            if(restoreClip){container.setClipChildren(true);restoreClip=false;}
             listening=false;
             applied.forEach((view,t)->t.update(view,1,0));
             applied.clear();reserve(0);
@@ -116,10 +164,11 @@ final class IconLayout {
         }
         public boolean onPreDraw(){
             try{
-                if(container.getLayoutDirection()!=View.LAYOUT_DIRECTION_LTR||meter.getParent()!=container.getParent()){
+                if(container.getLayoutDirection()!=View.LAYOUT_DIRECTION_LTR||!sameRow()){
                     stop();return true;
                 }
-                if(!container.isShown())return true;
+                // SystemIconFakeFrame draws the source even when its window is hidden.
+                if(container.getWidth()==0)return true;
                 frame++;
                 ViewGroup signal=null;
                 View wlan=null;
@@ -131,7 +180,7 @@ final class IconLayout {
                 }
                 float d=container.getResources().getDisplayMetrics().density;
                 float offset=0;
-                if(meter.isShown()){
+                if(hasBattery()){
                     place(meter,tuning.scale(BATTERY),0);
                     offset=tuning.extra(BATTERY,meter.getWidth())+
                         tuning.afterBattery(wlan!=null,signal!=null&&label.test(signal),d);

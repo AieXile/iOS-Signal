@@ -74,10 +74,10 @@ public class Check {
     }
     private static void tuning(){
         Tuning t=new Tuning();
-        if(t.customIcons()||t.labelInset(3.5f)!=0||t.scale(SIGNAL)!=1)throw new AssertionError("default layout");
+        if(t.customClock()||t.customIcons()||t.labelInset(3.5f)!=0||t.scale(SIGNAL)!=1)throw new AssertionError("default layout");
         t.set(SIZE,150);t.set(LEFT,80);
         if(t.clockPixels(3.5f)!=53||t.clockPixels(3.3125f)!=50)throw new AssertionError("clock measurement");
-        if(t.dp(LEFT)!=8||t.dp(SIZE)!=15||t.customIcons())throw new AssertionError("clock preset");
+        if(!t.customClock()||t.dp(LEFT)!=8||t.dp(SIZE)!=15||t.customIcons())throw new AssertionError("clock preset");
         t.set(WEIGHT,901);t.set(ALL,0);t.set(SIGNAL_WIFI,101);
         if(t.get(WEIGHT)!=0||t.customIcons())throw new AssertionError("invalid preferences");
         t.set(WIFI_BATTERY,-20);t.set(RAT_BATTERY,10);
@@ -171,6 +171,19 @@ public class Check {
             {"/StatClock; extends","onMeasure(II)V"},
             {"/StatClock; extends","reloadStatClockDimens()V"},
             {"/StatClock; extends","refreshWidth()V"},
+            {"/statusbar/policy/Clock; extends","refreshWidth()V"},
+            {"/qs/widget/OplusQSClock; extends","Lcom/android/systemui/statusbar/policy/Clock;"},
+            {"/qs/widget/OplusQSClock; extends","calculateMinutesTextWidth()F"},
+            {"/qs/widget/OplusQSClock; extends","reloadDimens()V"},
+            {"/qs/widget/OplusQSClock; extends","onMeasure(II)V"},
+            {"/qs/widget/OplusQSClock; extends","onFinishInflate()V"},
+            {"/qs/widget/OplusQSClock; extends","onConfigurationChanged(Landroid/content/res/Configuration;)V"},
+            {"/qs/widget/SimpleQsClock; extends","Lcom/oplus/systemui/qs/widget/OplusQSClock;"},
+            {"/qs/fake/view/QsClock; extends","Lcom/oplus/systemui/qs/widget/OplusQSClock;"},
+            {"/seamless/widget/StatusBarFakeFrame; extends","bindRealView()V"},
+            {"/seamless/widget/StatusBarFakeFrame; extends","getMView()Landroid/view/View;"},
+            {"/separate/OplusSimpleQSFakeController; extends","access$updateFakeToStatusBarTranslation(Lcom/oplus/systemui/separate/OplusSimpleQSFakeController;)V"},
+            {"/qs/fake/OplusQSFakeStatusController; extends","updateElementTranslation()V"},
             {"/StatusIconContainer; extends","onLayout(ZIIII)V"},
             {"/StatusIconDisplayable; extends","getVisibleState()I"},
             {"/StatusIconDisplayable; extends","getSlot()Ljava/lang/String;"},

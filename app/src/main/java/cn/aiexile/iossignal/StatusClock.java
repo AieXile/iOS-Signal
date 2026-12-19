@@ -5,6 +5,8 @@ import android.content.res.Resources;
 import android.os.Looper;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.reflect.Method;
+import java.lang.reflect.Field;
+import android.content.res.Configuration;
 import android.util.TypedValue;
 import android.view.View;
 import android.widget.TextView;
@@ -15,7 +17,9 @@ import static cn.aiexile.iossignal.Tuning.Option.*;
 final class StatusClock {
     private final WeakHashMap<TextView,Original> clocks=new WeakHashMap<>();
     private final Tuning tuning;
-    private Method refreshWidth;
+    private Method refreshWidth,headerWidth;
+    private Class<?> header;
+    private Field statusEnd,headerEnd;
     private int sizeId,measureHits;
     private Resources measuring;
     StatusClock(Tuning tuning){this.tuning=tuning;}
@@ -37,13 +41,40 @@ final class StatusClock {
             }
             return chain.proceed();
         });
-        scoped(module,measure);
+        statusEnd=paddingField(type,"paddingEnd");
+        scoped(module,measure,true);
         scoped(module,Match.instance(type,true,"reloadStatClockDimens",void.class));
     }
-    private void scoped(XposedInterface module,Method method){
+    void installHeader(XposedInterface module,ClassLoader loader)throws Exception{
+        Class<?> type=Match.owner(loader,"com.oplus.systemui.qs.widget.OplusQSClock").asSubclass(TextView.class);
+        headerWidth=Match.instance(type.getSuperclass(),true,"refreshWidth",void.class);
+        headerWidth.setAccessible(true);
+        headerEnd=paddingField(type,"mPaddingEnd");
+        // QsClock and SimpleQsClock both measure minutes through this base method.
+        scoped(module,Match.instance(type,true,"calculateMinutesTextWidth",float.class));
+        scoped(module,Match.instance(type,true,"reloadDimens",void.class));
+        scoped(module,Match.instance(type,true,"onConfigurationChanged",void.class,Configuration.class));
+        scoped(module,Match.instance(type,true,"onFinishInflate",void.class));
+        scoped(module,Match.instance(type,true,"onMeasure",void.class,int.class,int.class),true);
+        header=type;
+    }
+    private static Field paddingField(Class<?> type,String name){
+        try{
+            Field field=type.getDeclaredField(name);
+            if(field.getType()==int.class&&!java.lang.reflect.Modifier.isStatic(field.getModifiers())){
+                field.setAccessible(true);
+                return field;
+            }
+        }catch(ReflectiveOperationException|RuntimeException ignored){}
+        return null;
+    }
+    private void scoped(XposedInterface module,Method method){scoped(module,method,false);}
+    private void scoped(XposedInterface module,Method method,boolean measure){
         module.hook(method).intercept(chain->{
             TextView clock=(TextView)chain.getThisObject();
-            if(Looper.myLooper()!=Looper.getMainLooper()||tuning.get(SIZE)==0)return chain.proceed();
+            if(Looper.myLooper()!=Looper.getMainLooper())return chain.proceed();
+            if(measure&&tuning.customClock())try{apply(clock);}catch(RuntimeException ignored){}
+            if(tuning.get(SIZE)==0)return chain.proceed();
             Resources previous=measuring;
             try{
                 measuring=null;
@@ -63,14 +94,17 @@ final class StatusClock {
     String report(){
         StringBuilder out=new StringBuilder("时钟字号资源命中=").append(measureHits);
         for(TextView v:clocks.keySet())if(v!=null&&v.isAttachedToWindow())
-            out.append("  实际=").append(v.getTextSize()).append(" px  宽=").append(v.getWidth())
+            out.append("  ").append(v.getClass().getSimpleName()).append("=").append(v.getTextSize()).append(" px  宽=").append(v.getWidth())
                 .append(" px  可见=").append(v.isShown());
         return out.toString();
     }
     void watch(TextView clock){
-        if(clock.getId()==View.NO_ID||!"clock".equals(clock.getResources().getResourceEntryName(clock.getId())))return;
+        if(clock.getId()==View.NO_ID)return;
+        String id=clock.getResources().getResourceEntryName(clock.getId());
+        boolean qs=header!=null&&header.isInstance(clock);
+        if(!"clock".equals(id)&&!(qs&&("qs_footer_clock".equals(id)||"oplus_qs_clock".equals(id))))return;
         if(clocks.containsKey(clock))return;
-        clocks.put(clock,new Original());
+        clocks.put(clock,new Original("qs_footer_clock".equals(id)));
         // Let the StatClock subclass finish setting its own defaults first.
         clock.post(()->apply(clock));
     }
@@ -80,6 +114,24 @@ final class StatusClock {
         float size;
         Typeface face,weighted;
         int weight;
+        // ColorOS scales the footer clock with the notification header, including its padding.
+        final boolean systemPadding;
+        Original(boolean systemPadding){this.systemPadding=systemPadding;}
+        int originalEnd,appliedEnd;
+        boolean endChanged;
+        // StatClock adds paddingStart itself. The QS subclasses only add mPaddingEnd.
+        boolean syncEnd(TextView view,Field field,boolean qs,boolean left,boolean right){
+            if(field==null||(!endChanged&&!right&&!(qs&&left)))return false;
+            try{
+                int current=field.getInt(view);
+                if(!endChanged||current!=appliedEnd)originalEnd=current;
+                endChanged=right||(qs&&left);
+                appliedEnd=(right?view.getPaddingRight():originalEnd)+(qs&&left?view.getPaddingLeft():0);
+                if(current==appliedEnd)return false;
+                field.setInt(view,appliedEnd);
+                return true;
+            }catch(IllegalAccessException ignored){return false;}
+        }
         final int[] edges=new int[4];
         final boolean[] changed=new boolean[4];
         int edge(int i,int current,int value,float d){
@@ -93,6 +145,9 @@ final class StatusClock {
         if(saved==null)return;
         float d=clock.getResources().getDisplayMetrics().density;
         float oldSize=clock.getTextSize();
+        boolean qs=header!=null&&header.isInstance(clock);
+        Method width=qs?headerWidth:refreshWidth;
+        boolean colorClock=width!=null&&width.getDeclaringClass().isInstance(clock);
         int weight=tuning.get(WEIGHT);
         boolean changed=weight!=saved.weight;
         if(weight!=saved.weight){
@@ -107,22 +162,27 @@ final class StatusClock {
             if(clock.getTextSize()!=pixels)clock.setTextSize(TypedValue.COMPLEX_UNIT_PX,pixels);
         }else if(saved.size!=0){
             float original=saved.size;
-            if(sizeId!=0&&refreshWidth!=null&&refreshWidth.getDeclaringClass().isInstance(clock))
+            if(sizeId!=0&&colorClock)
                 original=clock.getResources().getDimensionPixelSize(sizeId);
             clock.setTextSize(TypedValue.COMPLEX_UNIT_PX,original);
             saved.size=0;
         }
-        int l=saved.edge(0,clock.getPaddingLeft(),tuning.get(LEFT),d);
-        int t=saved.edge(1,clock.getPaddingTop(),tuning.get(TOP),d);
-        int r=saved.edge(2,clock.getPaddingRight(),tuning.get(RIGHT),d);
-        int b=saved.edge(3,clock.getPaddingBottom(),tuning.get(BOTTOM),d);
-        if(l!=clock.getPaddingLeft()||t!=clock.getPaddingTop()||r!=clock.getPaddingRight()||b!=clock.getPaddingBottom()){
-            clock.setPadding(l,t,r,b);
-            changed=true;
+        if(!saved.systemPadding){
+            int l=saved.edge(0,clock.getPaddingLeft(),tuning.get(LEFT),d);
+            int t=saved.edge(1,clock.getPaddingTop(),tuning.get(TOP),d);
+            int r=saved.edge(2,clock.getPaddingRight(),tuning.get(RIGHT),d);
+            int b=saved.edge(3,clock.getPaddingBottom(),tuning.get(BOTTOM),d);
+            if(l!=clock.getPaddingLeft()||t!=clock.getPaddingTop()||r!=clock.getPaddingRight()||b!=clock.getPaddingBottom()){
+                clock.setPadding(l,t,r,b);
+                changed=true;
+            }
+            if(colorClock){
+                boolean ltr=clock.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR;
+                changed|=saved.syncEnd(clock,qs?headerEnd:statusEnd,qs,ltr&&tuning.get(LEFT)!=0,ltr&&tuning.get(RIGHT)!=0);
+            }
         }
         if(changed||oldSize!=clock.getTextSize()){
-            if(refreshWidth!=null&&refreshWidth.getDeclaringClass().isInstance(clock))
-                try{refreshWidth.invoke(clock);}catch(ReflectiveOperationException ignored){}
+            if(colorClock)try{width.invoke(clock);}catch(ReflectiveOperationException ignored){}
             clock.requestLayout();
             clock.invalidate();
         }
