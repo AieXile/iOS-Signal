@@ -891,6 +891,12 @@ public final class Main extends XposedModule {
                 Match.instance(owner,true,"updateElementTranslation",void.class);
         Field container=owner.getDeclaredField(simple?"fakeClockViewContainer":"fakeClockContainer");
         Field distance=owner.getDeclaredField(simple?"fakeToClockTranslationX":"clockTranslationX");
+        Field vertical=simple?owner.getDeclaredField("fakeToClockTranslationY"):null;
+        if(vertical!=null){
+            if(vertical.getType()!=float.class||Modifier.isStatic(vertical.getModifiers()))
+                throw new NoSuchFieldException(vertical.getName());
+            vertical.setAccessible(true);
+        }
         if(Modifier.isStatic(update.getModifiers())!=simple||update.getReturnType()!=void.class||
                 !ViewGroup.class.isAssignableFrom(container.getType())||distance.getType()!=float.class||
                 Modifier.isStatic(container.getModifiers())||Modifier.isStatic(distance.getModifiers()))
@@ -902,16 +908,29 @@ public final class Main extends XposedModule {
         distance.setAccessible(true);
         hook(update).intercept(chain->{
             Object result=chain.proceed();
-            if(tuning.get(Tuning.Option.LEFT)==0)return result;
+            boolean left=tuning.get(Tuning.Option.LEFT)!=0;
+            boolean baseline=simple&&tuning.get(Tuning.Option.SIZE)!=0;
+            if(!left&&!baseline)return result;
             try{
                 Object controller=simple?chain.getArg(0):chain.getThisObject();
                 ViewGroup mirror=(ViewGroup)container.get(controller);
-                if(mirror==null||mirror.getLayoutDirection()!=View.LAYOUT_DIRECTION_LTR)return result;
+                if(mirror==null)return result;
                 for(int i=0;i<mirror.getChildCount();i++){
                     View child=mirror.getChildAt(i);
                     if(!frame.isInstance(child)||!(source.invoke(child) instanceof View real))continue;
                     int id=real.getResources().getIdentifier("clock","id",PKG);
                     if(id==0||!(real.findViewById(id) instanceof TextView clock))continue;
+                    // The two clocks are centered, but different text sizes put
+                    // their baselines at different offsets from the center.
+                    if(baseline&&clock.getBaseline()>=0&&clock.getHeight()>0&&mirror.getHeight()>0){
+                        float y=clock.getBaseline()+(mirror.getHeight()-clock.getHeight())*.5f;
+                        float dy=y-mirror.getPivotY();
+                        if(dy!=0){
+                            vertical.setFloat(controller,vertical.getFloat(controller)-dy);
+                            mirror.setPivotY(y);
+                        }
+                    }
+                    if(!left||mirror.getLayoutDirection()!=View.LAYOUT_DIRECTION_LTR)break;
                     // ColorOS just rebuilt both values from the stock start padding.
                     // Anchor the scaled digits and the crossfade to the same point.
                     float start=clock.getPaddingLeft();
@@ -925,6 +944,57 @@ public final class Main extends XposedModule {
             }catch(Throwable e){warn(e);}
             return result;
         });
+    }
+    private void setupClockScale(ClassLoader cl,boolean simple)throws Exception{
+        Class<?> owner=Match.owner(cl,simple?"com.oplus.systemui.separate.OplusSimpleQSFakeController":
+                "com.oplus.systemui.qs.fake.OplusQSFakeStatusController");
+        Field container=owner.getDeclaredField(simple?"fakeClockViewContainer":"fakeClockContainer");
+        Field header=owner.getDeclaredField(simple?"oplusQSSimpleHeader":"oplusQSFooterViewController");
+        Method getClock=header.getType().getDeclaredMethod("getClockView");
+        if(!ViewGroup.class.isAssignableFrom(container.getType())||!View.class.isAssignableFrom(getClock.getReturnType())
+                ||Modifier.isStatic(getClock.getModifiers())||Modifier.isStatic(container.getModifiers())
+                ||Modifier.isStatic(header.getModifiers()))throw new NoSuchMethodException(owner.getName()+" clock scale");
+        container.setAccessible(true);
+        header.setAccessible(true);
+        getClock.setAccessible(true);
+        // ART can inline both short scale setters into the panel fraction listener.
+        Class<?> listener=Class.forName(owner.getName()+(simple?"$fractionChangeListener$1":
+                "$qsPanelExpandFractionListener$1"),false,cl);
+        deoptimize(Match.instance(listener,true,"onFractionChanged",void.class,float.class));
+        // Separate mode also resets the two layers independently. Only correct a
+        // scale the current callback has just written, never the previous frame.
+        Method[] methods=simple?new Method[]{
+            Match.instance(owner,true,"updateQSClockScale",void.class,float.class),
+            Match.instance(owner,true,"updateFakeClockScale",void.class,float.class)
+        }:new Method[]{owner.getDeclaredMethod("access$updateClockScale",owner,float.class)};
+        for(Method method:methods){
+            if(Modifier.isStatic(method.getModifiers())==simple||method.getReturnType()!=void.class)
+                throw new NoSuchMethodException(method.toString());
+            boolean mirror=!simple||method.getName().equals("updateFakeClockScale");
+            boolean footer=!simple||!mirror;
+            hook(method).intercept(chain->{
+                Object result=chain.proceed();
+                if(tuning.get(Tuning.Option.SIZE)==0)return result;
+                try{
+                    Object controller=simple?chain.getThisObject():chain.getArg(0);
+                    Object host=header.get(controller);
+                    if(host==null||!(getClock.invoke(host) instanceof TextView clock))return result;
+                    float size=clock.getTextSize();
+                    int pixels=tuning.clockPixels(clock.getResources().getDisplayMetrics().density);
+                    if(size<=0||pixels<=0||size==pixels)return result;
+                    float fraction=(float)chain.getArg(simple?0:1);
+                    float ratio=pixels/size;
+                    if(footer)scaleClock(clock,fraction,ratio,false);
+                    if(mirror&&container.get(controller) instanceof View view)scaleClock(view,fraction,ratio,true);
+                }catch(Throwable e){warn(e);}
+                return result;
+            });
+        }
+    }
+    private static void scaleClock(View view,float fraction,float ratio,boolean mirror){
+        float scale=Tuning.clockScale(view.getScaleX(),fraction,ratio,mirror);
+        view.setScaleX(scale);
+        view.setScaleY(scale);
     }
     private void setupBattery(ClassLoader cl)throws Exception{
         Battery b=new Battery(cl);
@@ -983,6 +1053,8 @@ public final class Main extends XposedModule {
             install("下拉无缝过渡",cl,this::setupMirrors);
             install("分离式时钟过渡",cl,loader->setupClockMotion(loader,true));
             install("合并式时钟过渡",cl,loader->setupClockMotion(loader,false));
+            install("分离式时钟缩放",cl,loader->setupClockScale(loader,true));
+            install("合并式时钟缩放",cl,loader->setupClockScale(loader,false));
             install("Compose 动态开关",cl,this::setupState);
             textHook=install("制式文字",cl,this::setupText);
             install("堆叠漫游 R",cl,this::setupRoaming);

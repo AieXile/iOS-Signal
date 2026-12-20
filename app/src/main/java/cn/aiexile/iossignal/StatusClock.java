@@ -78,11 +78,11 @@ final class StatusClock {
             Resources previous=measuring;
             try{
                 measuring=null;
-                if(clocks.containsKey(clock)){
+                Original saved=clocks.get(clock);
+                if(saved!=null&&!saved.systemDimensions){
                     Resources res=clock.getResources();
                     if(sizeId==0)sizeId=res.getIdentifier("stat_clock_size","dimen",Protocol.SYSTEM);
                     if(sizeId!=0){
-                        Original saved=clocks.get(clock);
                         if(saved.size==0)saved.size=res.getDimensionPixelSize(sizeId);
                         measuring=res;
                     }
@@ -114,9 +114,10 @@ final class StatusClock {
         float size;
         Typeface face,weighted;
         int weight;
-        // ColorOS scales the footer clock with the notification header, including its padding.
-        final boolean systemPadding;
-        Original(boolean systemPadding){this.systemPadding=systemPadding;}
+        // ColorOS scales qs_footer_clock from its native size in both shade layouts.
+        // Keep its text, minute measurement and padding on the same system dimensions.
+        final boolean systemDimensions;
+        Original(boolean systemDimensions){this.systemDimensions=systemDimensions;}
         int originalEnd,appliedEnd;
         boolean endChanged;
         // StatClock adds paddingStart itself. The QS subclasses only add mPaddingEnd.
@@ -156,18 +157,18 @@ final class StatusClock {
             saved.weight=weight;
             clock.setTypeface(saved.weighted);
         }else if(weight>0&&clock.getTypeface()!=saved.weighted)clock.setTypeface(saved.weighted);
-        if(tuning.get(SIZE)!=0){
-            if(saved.size==0)saved.size=clock.getTextSize();
-            int pixels=tuning.clockPixels(d);
-            if(clock.getTextSize()!=pixels)clock.setTextSize(TypedValue.COMPLEX_UNIT_PX,pixels);
-        }else if(saved.size!=0){
-            float original=saved.size;
-            if(sizeId!=0&&colorClock)
-                original=clock.getResources().getDimensionPixelSize(sizeId);
-            clock.setTextSize(TypedValue.COMPLEX_UNIT_PX,original);
-            saved.size=0;
-        }
-        if(!saved.systemPadding){
+        if(!saved.systemDimensions){
+            if(tuning.get(SIZE)!=0){
+                if(saved.size==0)saved.size=clock.getTextSize();
+                int pixels=tuning.clockPixels(d);
+                if(clock.getTextSize()!=pixels)clock.setTextSize(TypedValue.COMPLEX_UNIT_PX,pixels);
+            }else if(saved.size!=0){
+                float original=saved.size;
+                if(sizeId!=0&&colorClock)
+                    original=clock.getResources().getDimensionPixelSize(sizeId);
+                clock.setTextSize(TypedValue.COMPLEX_UNIT_PX,original);
+                saved.size=0;
+            }
             int l=saved.edge(0,clock.getPaddingLeft(),tuning.get(LEFT),d);
             int t=saved.edge(1,clock.getPaddingTop(),tuning.get(TOP),d);
             int r=saved.edge(2,clock.getPaddingRight(),tuning.get(RIGHT),d);

@@ -52,6 +52,12 @@ final class Tuning {
     void set(Option o,int value){values[o.ordinal()]=o.valid(value);}
     float dp(Option o){return get(o)/10f;}
     int clockPixels(float density){return get(Option.SIZE)==0?0:Math.max(1,Math.round(dp(Option.SIZE)*density));}
+    // Both layers start at the status size and end at the native expanded size.
+    // Retain ColorOS's own interpolation, including its font scale and display cap.
+    static float clockScale(float nativeScale,float fraction,float ratio,boolean mirror){
+        float scale=nativeScale+(ratio-1f)*(1f-Math.max(0f,Math.min(1f,fraction)));
+        return mirror?scale/ratio:scale;
+    }
     float scale(Option o){return get(Option.ALL)*get(o)/10000f;}
     int labelInset(float density){
         // The original label starts 4.1 dp into the slot. Don't draw over the bars.

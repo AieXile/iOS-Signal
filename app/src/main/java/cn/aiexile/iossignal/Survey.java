@@ -158,7 +158,8 @@ final class Survey {
                 if(line==null||line.length()>3200)continue;
                 String name=str(u(m+4));
                 boolean clockCtor=name.equals("<init>")&&keys.get(h(m)).endsWith("/statusbar/policy/Clock;");
-                boolean clockMotion=name.equals("access$updateFakeToStatusBarTranslation")||name.equals("updateElementTranslation");
+                boolean clockMotion=name.equals("access$updateFakeToStatusBarTranslation")||name.equals("updateElementTranslation")
+                    ||name.equals("updateQSClockScale")||name.equals("updateFakeClockScale")||name.equals("access$updateClockScale");
                 if((name.contains("$")&&!name.equals("bind$updateChargingView")&&!clockMotion)||name.startsWith("<")&&!clockCtor)continue;
                 String k=name.toLowerCase(Locale.ROOT);
                 if(!(clockCtor||k.equals("getsmalltime")||k.contains("networktype")||k.contains("roamingtext")||k.contains("activity")||k.contains("vpn")||k.contains("tint")

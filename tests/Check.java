@@ -77,6 +77,19 @@ public class Check {
         if(t.customClock()||t.customIcons()||t.labelInset(3.5f)!=0||t.scale(SIGNAL)!=1)throw new AssertionError("default layout");
         t.set(SIZE,150);t.set(LEFT,80);
         if(t.clockPixels(3.5f)!=53||t.clockPixels(3.3125f)!=50)throw new AssertionError("clock measurement");
+        for(float density:new float[]{3.5f,3.3125f})for(int size:new int[]{100,130,150,180,300}){
+            t.set(SIZE,size);
+            float status=t.clockPixels(density),footer=Math.round(13*density),ratio=status/footer;
+            for(int i=0;i<=200;i++){
+                float fraction=1f-Math.abs(100-i)/100f;
+                float nativeScale=1f+1.8f*fraction;
+                float a=status*Tuning.clockScale(nativeScale,fraction,ratio,true);
+                float b=footer*Tuning.clockScale(nativeScale,fraction,ratio,false);
+                float expected=status+(footer*2.8f-status)*fraction;
+                if(Math.abs(a-b)>.001f||Math.abs(b-expected)>.001f)throw new AssertionError("clock handoff "+i);
+            }
+        }
+        t.set(SIZE,150);
         if(!t.customClock()||t.dp(LEFT)!=8||t.dp(SIZE)!=15||t.customIcons())throw new AssertionError("clock preset");
         t.set(WEIGHT,901);t.set(ALL,0);t.set(SIGNAL_WIFI,101);
         if(t.get(WEIGHT)!=0||t.customIcons())throw new AssertionError("invalid preferences");
@@ -183,6 +196,9 @@ public class Check {
             {"/seamless/widget/StatusBarFakeFrame; extends","bindRealView()V"},
             {"/seamless/widget/StatusBarFakeFrame; extends","getMView()Landroid/view/View;"},
             {"/separate/OplusSimpleQSFakeController; extends","access$updateFakeToStatusBarTranslation(Lcom/oplus/systemui/separate/OplusSimpleQSFakeController;)V"},
+            {"/separate/OplusSimpleQSFakeController; extends","updateQSClockScale(F)V"},
+            {"/separate/OplusSimpleQSFakeController; extends","updateFakeClockScale(F)V"},
+            {"/qs/fake/OplusQSFakeStatusController; extends","access$updateClockScale(Lcom/oplus/systemui/qs/fake/OplusQSFakeStatusController;F)V"},
             {"/qs/fake/OplusQSFakeStatusController; extends","updateElementTranslation()V"},
             {"/StatusIconContainer; extends","onLayout(ZIIII)V"},
             {"/StatusIconDisplayable; extends","getVisibleState()I"},
