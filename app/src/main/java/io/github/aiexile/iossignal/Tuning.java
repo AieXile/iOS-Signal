@@ -1,4 +1,4 @@
-package cn.aiexile.iossignal;
+package io.github.aiexile.iossignal;
 
 /** Integer preferences. Distances and text sizes are stored in tenths of a dp. */
 final class Tuning {

@@ -1,4 +1,4 @@
-package cn.aiexile.iossignal;
+package io.github.aiexile.iossignal;
 import android.content.*;
 import android.graphics.*;
 import android.os.*;

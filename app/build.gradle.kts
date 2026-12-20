@@ -15,19 +15,19 @@ require(endpoint.scheme == "https" && endpoint.host != null && endpoint.userInfo
 
 android {
     buildFeatures { buildConfig = true }
-    namespace = "cn.aiexile.iossignal"
+    namespace = "io.github.aiexile.iossignal"
     compileSdk {
         version = release(37) { minorApiLevel = 0 }
     }
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
-        applicationId = "cn.aiexile.iossignal"
+        applicationId = "io.github.aiexile.iossignal"
         minSdk = 33
         targetSdk = 37
         buildConfigField("String", "PRESET_ENDPOINT", "\"$presetEndpoint\"")
-        versionCode = 52
-        versionName = "5.0.2"
+        versionCode = 53
+        versionName = "5.0.3"
     }
 
     compileOptions {

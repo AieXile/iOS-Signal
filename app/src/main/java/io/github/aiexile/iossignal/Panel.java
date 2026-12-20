@@ -1,4 +1,4 @@
-package cn.aiexile.iossignal;
+package io.github.aiexile.iossignal;
 import android.app.*;
 import android.content.*;
 import android.content.res.*;
@@ -8,7 +8,7 @@ import android.os.*;
 import android.view.*;
 import android.widget.*;
 import io.github.libxposed.service.*;
-import static cn.aiexile.iossignal.Tuning.Option.*;
+import static io.github.aiexile.iossignal.Tuning.Option.*;
 
 public final class Panel extends Screen {
     Switch hide,merge,arrows,large,inside,style;

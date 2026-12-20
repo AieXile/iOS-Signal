@@ -1,4 +1,4 @@
-package cn.aiexile.iossignal;
+package io.github.aiexile.iossignal;
 
 import android.app.Dialog;
 import android.content.SharedPreferences;
@@ -7,8 +7,8 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.view.*;
 import android.widget.*;
-import static cn.aiexile.iossignal.Tuning.Option.*;
-import cn.aiexile.iossignal.Tuning.Option;
+import static io.github.aiexile.iossignal.Tuning.Option.*;
+import io.github.aiexile.iossignal.Tuning.Option;
 
 /** Keep edits local to the sheet until Apply. Each group resets independently. */
 final class Adjustments {

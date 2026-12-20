@@ -1,4 +1,4 @@
-package cn.aiexile.iossignal;
+package io.github.aiexile.iossignal;
 
 import android.graphics.Typeface;
 import android.content.res.Resources;
@@ -11,7 +11,7 @@ import android.util.TypedValue;
 import android.view.View;
 import android.widget.TextView;
 import java.util.WeakHashMap;
-import static cn.aiexile.iossignal.Tuning.Option.*;
+import static io.github.aiexile.iossignal.Tuning.Option.*;
 
 /** The status bar Clock's padding and text size are in dp, including on ColorOS. */
 final class StatusClock {

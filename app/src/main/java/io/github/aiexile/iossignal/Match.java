@@ -1,4 +1,4 @@
-package cn.aiexile.iossignal;
+package io.github.aiexile.iossignal;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;

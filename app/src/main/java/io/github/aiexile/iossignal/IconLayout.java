@@ -1,4 +1,4 @@
-package cn.aiexile.iossignal;
+package io.github.aiexile.iossignal;
 
 import android.graphics.Matrix;
 import android.view.*;
@@ -7,7 +7,7 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.util.*;
 import java.util.function.Predicate;
-import static cn.aiexile.iossignal.Tuning.Option.*;
+import static io.github.aiexile.iossignal.Tuning.Option.*;
 
 /** Add layout deltas after ColorOS positions its slots. Leave native X animations intact. */
 final class IconLayout {

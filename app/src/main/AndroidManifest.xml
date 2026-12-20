@@ -2,7 +2,7 @@
   <uses-permission android:name="android.permission.INTERNET"/>
   <queries><package android:name="com.android.systemui"/></queries>
   <application android:label="@string/title" android:icon="@mipmap/launcher" android:roundIcon="@mipmap/launcher" android:description="@string/about" android:allowBackup="false" android:theme="@style/AppTheme">
-    <provider android:name="io.github.libxposed.service.XposedProvider" android:authorities="cn.aiexile.iossignal.XposedService" android:exported="true" android:directBootAware="true"/>
+    <provider android:name="io.github.libxposed.service.XposedProvider" android:authorities="${applicationId}.XposedService" android:exported="true" android:directBootAware="true"/>
     <activity android:name=".Details" android:exported="false"/>
     <activity android:name=".Presets" android:exported="false"/>
     <activity android:name=".Panel" android:exported="true">

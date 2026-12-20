@@ -1,8 +1,8 @@
-package cn.aiexile.iossignal;
+package io.github.aiexile.iossignal;
 
 final class Protocol {
-    static final String APP="cn.aiexile.iossignal", SYSTEM="com.android.systemui",
-        RESPONSE=APP+".DIAGNOSTIC", CHANNEL="assistant_status", VERSION="5.0.2";
+    static final String APP="io.github.aiexile.iossignal", SYSTEM="com.android.systemui",
+        RESPONSE=APP+".DIAGNOSTIC", CHANNEL="assistant_status", VERSION="5.0.3";
     static float ease(long elapsed,long duration){
         float t=Math.max(0f,Math.min(1f,(float)elapsed/duration));
         return t*t*(3f-2f*t);

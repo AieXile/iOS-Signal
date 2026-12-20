@@ -1,9 +1,9 @@
-package cn.aiexile.iossignal;
+package io.github.aiexile.iossignal;
 
 import android.graphics.*;
 import android.graphics.drawable.Drawable;
 import android.view.View;
-import static cn.aiexile.iossignal.Tuning.Option.*;
+import static io.github.aiexile.iossignal.Tuning.Option.*;
 
 final class Preview extends View {
     int scene;

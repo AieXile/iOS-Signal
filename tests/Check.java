@@ -1,9 +1,9 @@
-package cn.aiexile.iossignal;
+package io.github.aiexile.iossignal;
 
 import java.util.*;
 import java.util.zip.*;
 import java.io.*;
-import static cn.aiexile.iossignal.Tuning.Option.*;
+import static io.github.aiexile.iossignal.Tuning.Option.*;
 
 public class Check {
     public int getIcon(){return 1;}

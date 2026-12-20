@@ -1,10 +1,10 @@
-package cn.aiexile.iossignal;
+package io.github.aiexile.iossignal;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.json.*;
-import cn.aiexile.iossignal.Tuning.Option;
+import io.github.aiexile.iossignal.Tuning.Option;
 
 /** A preset can change only the named layout options. Missing options are preserved. */
 final class Preset {

@@ -1,4 +1,4 @@
-package cn.aiexile.iossignal;
+package io.github.aiexile.iossignal;
 
 import android.app.AlertDialog;
 import android.content.*;
@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.*;
 import org.json.JSONException;
-import cn.aiexile.iossignal.Tuning.Option;
+import io.github.aiexile.iossignal.Tuning.Option;
 
 public final class Presets extends Screen {
     private static final String FEED=BuildConfig.PRESET_ENDPOINT;

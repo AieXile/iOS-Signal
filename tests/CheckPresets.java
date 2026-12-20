@@ -1,10 +1,10 @@
-package cn.aiexile.iossignal;
+package io.github.aiexile.iossignal;
 
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 import org.json.*;
-import static cn.aiexile.iossignal.Tuning.Option.*;
+import static io.github.aiexile.iossignal.Tuning.Option.*;
 
 public class CheckPresets {
     static void rejects(String json)throws Exception{
