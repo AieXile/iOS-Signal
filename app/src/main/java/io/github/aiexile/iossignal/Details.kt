@@ -4,6 +4,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -31,11 +33,40 @@ internal fun LazyListScope.aboutItems(panel: Panel) {
         GlassCard {
             Column(Modifier.padding(21.dp),horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                AndroidView({ ImageView(it).apply { setImageResource(R.mipmap.launcher) } },Modifier.size(70.dp))
+                val monochrome = colors.monochrome
+                AndroidView({ ImageView(it).apply { setImageResource(R.mipmap.launcher) } },Modifier.size(70.dp)) {
+                    if (monochrome) it.colorFilter = android.graphics.ColorMatrixColorFilter(
+                        android.graphics.ColorMatrix().apply { setSaturation(0f) })
+                    else it.clearColorFilter()
+                }
                 Label(panel.getString(R.string.title),22,bold = true)
-                Label("v${Protocol.VERSION}   ·   LSPosed 模块",14,colors.blue,true)
+                Label("v${Protocol.VERSION}   ·   LSPosed 模块",14,colors.accent,true)
                 Note(panel.getString(R.string.about))
                 Action("检测更新",Modifier.fillMaxWidth(),true) { panel.checkRelease(true) }
+            }
+        }
+    }
+    item { Section("界面配色") }
+    item {
+        GlassCard {
+            val inset = 6.dp
+            val buttonShape = RoundedCornerShape(glassCardRadius - inset)
+            Row(Modifier.fillMaxWidth().selectableGroup().padding(inset),
+                horizontalArrangement = Arrangement.spacedBy(inset)) {
+                listOf("蓝白", "黑白").forEachIndexed { index, title ->
+                    val monochrome = index == 1
+                    val selected = colors.monochrome == monochrome
+                    val text = if (selected) colors.onPrimary else colors.sub
+                    Row(Modifier.weight(1f).clip(buttonShape)
+                        .background(if (selected) colors.primary else Color.Transparent)
+                        .selectable(selected, role = Role.RadioButton) { panel.appearance.select(monochrome) }
+                        .heightIn(min = 48.dp).padding(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        if (selected) Symbol(Art.Check, text, 17.dp)
+                        Label(title, 15, text, selected, center = true)
+                    }
+                }
             }
         }
     }
@@ -110,7 +141,7 @@ internal class Details : Screen() {
                         }
                         Column(Modifier.padding(start = 16.dp,end = 16.dp,bottom = 16.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Action("立即收集",Modifier.fillMaxWidth(),true) { probe(MANUAL) }
-                            Label(feedback,14,if (warning) colors.warn else colors.blue)
+                            Label(feedback,14,if (warning) colors.warn else colors.accent)
                         }
                     }
                 }

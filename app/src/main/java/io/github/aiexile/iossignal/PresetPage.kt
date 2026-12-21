@@ -35,7 +35,7 @@ internal fun LazyListScope.presetItems(panel: Panel, scroll: LazyListState) {
         val scope = rememberCoroutineScope()
         GlassCard {
             Row(Modifier.padding(17.dp,16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Symbol(Art.Phone,colors.blue)
+                Symbol(Art.Phone,colors.accent)
                 Label(panel.modelName,17,bold = true,modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
                 Note("${data.dpi()} dpi")
             }
@@ -110,11 +110,11 @@ private fun Panel.PresetCard(p: Preset, source: String, revision: Int) {
         Column(Modifier.padding(17.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Label(title,18,bold = true,modifier = Modifier.weight(1f))
-                if (starred) Label("已收藏",13,colors.blue,true)
+                if (starred) Label("已收藏",13,colors.accent,true)
             }
             Note("$device  ·  ${p.dpi} dpi" + if (data.same(p)) "  ·  同机型" else "")
             Note("${p.system}  ·  ${p.author}")
-            if (p.id > 0) Label((if (p.featured) "推荐  ·  " else "")+"使用 ${p.uses} 次  ·  收藏 ${p.stars} 次",13,colors.blue)
+            if (p.id > 0) Label((if (p.featured) "推荐  ·  " else "")+"使用 ${p.uses} 次  ·  收藏 ${p.stars} 次",13,colors.accent)
             StatusPreview(layout,modifier = Modifier.background(colors.sub.copy(.09f),RoundedCornerShape(17.dp)))
             Note(p.values.filter { (o,n) -> n != o.initial || p.values.size < 14 }
                 .map { (o,n) -> o.title+" "+o.display(n) }.joinToString("    ").ifEmpty { "全部默认" })
@@ -167,7 +167,7 @@ private fun Field(hint: String, text: String, limit: Int, lines: Int = 1, onChan
         Modifier.fillMaxWidth().background(colors.tint.copy(.75f),RoundedCornerShape(16.dp))
             .padding(14.dp).semantics { contentDescription = hint },
         textStyle = TextStyle(color = colors.ink,fontSize = 16.sp), singleLine = lines == 1,maxLines = lines,
-        cursorBrush = SolidColor(colors.blue), decorationBox = {
+        cursorBrush = SolidColor(colors.accent), decorationBox = {
             Box { if (text.isEmpty()) Note(hint); it() }
         })
 }

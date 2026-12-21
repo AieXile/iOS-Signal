@@ -2,7 +2,7 @@ package io.github.aiexile.iossignal;
 
 final class Protocol {
     static final String APP="io.github.aiexile.iossignal", SYSTEM="com.android.systemui",
-        RESPONSE=APP+".DIAGNOSTIC", CHANNEL="assistant_status", VERSION="5.0.24";
+        RESPONSE=APP+".DIAGNOSTIC", CHANNEL="assistant_status", VERSION="5.0.26";
     static final String APPLE_RAT="apple_rat", PREVIEW=APP+".PREVIEW", SESSION="preview_session";
     static final String AUTO_LOCATION="clock_auto_location";
     static final String LEGACY_CLOCK_SLOTS="clock_slots", CLOCK_SLOTS="clock_slots_v2", NOTIFICATION_SIZE="notification_size";

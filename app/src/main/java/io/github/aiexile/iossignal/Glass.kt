@@ -34,12 +34,37 @@ import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.effects.*
 import com.kyant.backdrop.shadow.Shadow
 
-internal class Palette(val dark: Boolean) {
-    val ink = Color(if (dark) 0xFFF4F7FF else 0xFF15213A)
-    val sub = Color(if (dark) 0xFFBBCAE1 else 0xFF51617B)
-    val blue = Color(if (dark) 0xFF88C9FF else 0xFF075CCC)
-    val tint = Color(if (dark) 0xFF19233A else 0xFFFFFFFF)
-    val warn = Color(if (dark) 0xFFFFCA84 else 0xFF975010)
+internal class Appearance(private val prefs: android.content.SharedPreferences, private val dark: Boolean) {
+    init {
+        // Apply the new default once, including upgrades with an explicit blue choice in 5.0.25.
+        if (!prefs.getBoolean("monochromeDefaultApplied", false)) {
+            prefs.edit().putBoolean("monochrome", true).putBoolean("monochromeDefaultApplied", true).apply()
+        }
+    }
+
+    var palette by mutableStateOf(Palette(dark, prefs.getBoolean("monochrome", true)))
+        private set
+
+    fun select(monochrome: Boolean) {
+        if (palette.monochrome == monochrome) return
+        prefs.edit().putBoolean("monochrome", monochrome).apply()
+        palette = Palette(dark, monochrome)
+    }
+}
+
+internal class Palette(val dark: Boolean, val monochrome: Boolean = true) {
+    private fun shade(light: Long, night: Long) = Color(if (dark) night else light)
+    val ink = if (monochrome) shade(0xFF161616, 0xFFF5F5F5) else shade(0xFF15213A, 0xFFF4F7FF)
+    val sub = if (monochrome) shade(0xFF606060, 0xFFB5B5B5) else shade(0xFF51617B, 0xFFBBCAE1)
+    val accent = if (monochrome) ink else shade(0xFF075CCC, 0xFF88C9FF)
+    val tint = if (monochrome) shade(0xFFFFFFFF, 0xFF1C1C1C) else shade(0xFFFFFFFF, 0xFF19233A)
+    val background = if (monochrome) shade(0xFFEDEDED, 0xFF090909) else shade(0xFFEDF3FF, 0xFF0C1325)
+    val shadow = if (monochrome) Color(0x14000000) else Color(0x14213466)
+    val warn = if (monochrome) ink else shade(0xFF975010, 0xFFFFCA84)
+    val primary = if (monochrome) ink.copy(.95f) else Color(0xF20C6BEA)
+    val onPrimary = if (monochrome && dark) Color.Black else Color.White
+    val secondary = if (monochrome) shade(0xFFEAEAEA, 0xFF333333).copy(.70f) else tint.copy(.70f)
+    val previewInk = if (monochrome) ink.toArgb() else if (dark) 0xfff3f4f6.toInt() else 0xff1b2029.toInt()
 }
 
 private val LocalPalette = staticCompositionLocalOf { Palette(false) }
@@ -67,11 +92,14 @@ internal fun Divider() {
     Spacer(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(0.7.dp).background(colors.sub.copy(.16f)))
 }
 
+internal val glassCardRadius = 26.dp
+
 @Composable
 internal fun GlassCard(modifier: Modifier = Modifier, opacity: Float = .64f,
                        content: @Composable ColumnScope.() -> Unit) {
+    val shadow = colors.shadow
     val tint = colors.tint.copy(opacity)
-    val shape = RoundedCornerShape(26.dp)
+    val shape = RoundedCornerShape(glassCardRadius)
     Column(modifier.fillMaxWidth().drawBackdrop(
         backdrop = LocalGlassBackground.current, shape = { shape },
         effects = {
@@ -79,7 +107,7 @@ internal fun GlassCard(modifier: Modifier = Modifier, opacity: Float = .64f,
             blur(14.dp.toPx())
             lens(10.dp.toPx(), 14.dp.toPx())
         },
-        shadow = { Shadow(radius = 12.dp, color = Color(0x14213466)) },
+        shadow = { Shadow(radius = 12.dp, color = shadow) },
         onDrawSurface = { drawRect(tint) }
     ), content = content)
 }
@@ -88,8 +116,8 @@ internal fun GlassCard(modifier: Modifier = Modifier, opacity: Float = .64f,
 internal fun Action(text: String, modifier: Modifier = Modifier, primary: Boolean = false,
                     enabled: Boolean = true, onClick: () -> Unit) {
     LiquidButton(onClick, LocalGlassBackground.current, modifier.alpha(if (enabled) 1f else .45f),
-        enabled = enabled, surfaceColor = if (primary) Color(0xF20C6BEA) else colors.tint.copy(.70f)) {
-        Label(text, 14, if (primary) Color.White else colors.blue, true, center = true)
+        enabled = enabled, surfaceColor = if (primary) colors.primary else colors.secondary) {
+        Label(text, 14, if (primary) colors.onPrimary else colors.accent, true, center = true)
     }
 }
 
@@ -104,7 +132,8 @@ internal fun Setting(title: String, detail: String, checked: Boolean, enabled: B
             Label(title, 16, bold = true)
             if (detail.isNotEmpty()) Note(detail)
         }
-        LiquidToggle({ checked }, change, LocalGlassBackground.current, Modifier.clearAndSetSemantics {}, enabled)
+        LiquidToggle({ checked }, change, LocalGlassBackground.current, Modifier.clearAndSetSemantics {}, enabled,
+            monochrome = colors.monochrome)
     }
 }
 
@@ -164,7 +193,7 @@ half4 main(float2 p) {
 internal fun Screen.GlassPage(title: String, state: LazyListState, tabs: (@Composable (Backdrop) -> Unit)? = null,
                               pinned: (@Composable (Float) -> Unit)? = null,
                               content: LazyListScope.() -> Unit) {
-    val palette = remember(night) { Palette(night) }
+    val palette = appearance.palette
     val wallpaper = rememberLayerBackdrop()
     val page = rememberLayerBackdrop()
     val top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
@@ -178,16 +207,23 @@ internal fun Screen.GlassPage(title: String, state: LazyListState, tabs: (@Compo
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize().layerBackdrop(page)) {
                     Canvas(Modifier.fillMaxSize().layerBackdrop(wallpaper)) {
-                        drawRect(if (night) Color(0xFF0C1325) else Color(0xFFEDF3FF))
+                        drawRect(palette.background)
                         fun glow(x: Float, y: Float, radius: Float, light: Long, dark: Long) {
                             val c = Color(if (night) dark else light)
                             drawRect(Brush.radialGradient(listOf(c, c.copy(0f)),
                                 Offset(size.width*x, size.height*y), size.minDimension * radius))
                         }
-                        glow(.08f,.02f,.92f,0xFF9DDDFE,0xFF124977)
-                        glow(1f,.21f,.82f,0xFFC3B6FF,0xFF453879)
-                        glow(-.06f,.61f,.72f,0xFFB4EFE9,0xFF124552)
-                        glow(.94f,1f,.88f,0xFFB9D5FF,0xFF1C3665)
+                        if (palette.monochrome) {
+                            glow(.08f,.02f,.92f,0xFFFFFFFF,0xFF404040)
+                            glow(1f,.21f,.82f,0xFFB9B9B9,0xFF1D1D1D)
+                            glow(-.06f,.61f,.72f,0xFFC9C9C9,0xFF383838)
+                            glow(.94f,1f,.88f,0xFFFFFFFF,0xFF262626)
+                        } else {
+                            glow(.08f,.02f,.92f,0xFF9DDDFE,0xFF124977)
+                            glow(1f,.21f,.82f,0xFFC3B6FF,0xFF453879)
+                            glow(-.06f,.61f,.72f,0xFFB4EFE9,0xFF124552)
+                            glow(.94f,1f,.88f,0xFFB9D5FF,0xFF1C3665)
+                        }
                     }
                     LazyColumn(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                         .widthIn(max = 640.dp).fillMaxSize(), state,

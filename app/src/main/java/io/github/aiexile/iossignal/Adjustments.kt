@@ -28,13 +28,14 @@ private val groups = listOf(
 )
 
 @Composable
-internal fun Entry(title: String, value: String, icon: Art? = null, color: Color = colors.blue,
+internal fun Entry(title: String, value: String, icon: Art? = null, color: Color = colors.accent,
                    enabled: Boolean = true, click: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(interactionSource = null, indication = null, enabled = enabled, onClick = click)
         .alpha(if (enabled) 1f else .55f).padding(17.dp,15.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (icon != null) Box(Modifier.size(35.dp).background(color,RoundedCornerShape(11.dp)),Alignment.Center) {
-            Symbol(icon,Color.White,21.dp)
+        if (icon != null) Box(Modifier.size(35.dp).background(if (colors.monochrome) colors.secondary else color,
+            RoundedCornerShape(11.dp)),Alignment.Center) {
+            Symbol(icon,if (colors.monochrome) colors.ink else Color.White,21.dp)
         }
         Label(title,16,bold = true,modifier = Modifier.weight(1f))
         Label(value,13,colors.sub)
@@ -98,7 +99,7 @@ internal fun AdjustSlider(title: String, display: String, value: Int, min: Int, 
     Column {
         Row {
             Label(title,15,bold = true,modifier = Modifier.weight(1f))
-            Label(display,14,colors.blue,true)
+            Label(display,14,colors.accent,true)
         }
         Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(15.dp)) {
             Action("−",Modifier.size(40.dp).semantics { contentDescription = "减小$title" }) {
@@ -110,7 +111,7 @@ internal fun AdjustSlider(title: String, display: String, value: Int, min: Int, 
                     stateDescription = display
                     progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(),range,(max-min)/step-1)
                     setProgress { change(snap(it)); finished(); true }
-                },finished)
+                },finished, monochrome = colors.monochrome)
             Action("＋",Modifier.size(40.dp).semantics { contentDescription = "增大$title" }) {
                 change((value+step).coerceAtMost(max)); finished()
             }

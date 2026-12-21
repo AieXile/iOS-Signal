@@ -30,7 +30,7 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
     };
     final Handler main=new Handler(Looper.getMainLooper());
     boolean night,visible;
-    int ink;
+    Appearance appearance;
     final GlassDialogs dialogs=new GlassDialogs();
     SharedPreferences local;
     private String pending="";
@@ -210,8 +210,9 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
         }
         if(dialogs.busy())return;
         TextView notes=new TextView(this);
-        notes.setTextSize(15);notes.setTextColor(ink);
-        notes.setLinkTextColor(night?0xff95c5ff:0xff1265cf);
+        Palette palette=appearance.getPalette();
+        notes.setTextSize(15);notes.setTextColor(palette.getPreviewInk());
+        notes.setLinkTextColor(palette.getMonochrome()?palette.getPreviewInk():night?0xff95c5ff:0xff1265cf);
         if(result.notes.isBlank())notes.setText("此版本暂未提供更新日志。");
         else try{
             Markwon.builder(this)
@@ -244,7 +245,7 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
         DeviceNames.prepare();
         local=getSharedPreferences("diagnostics",MODE_PRIVATE);
         night=(getResources().getConfiguration().uiMode&48)==32;
-        ink=night?0xfff3f4f6:0xff1b2029;
+        appearance=new Appearance(local,night);
         getWindow().getDecorView().setFilterTouchesWhenObscured(true);
         if(!attached){attached=true;XposedServiceHelper.registerListener(sink);}
     }

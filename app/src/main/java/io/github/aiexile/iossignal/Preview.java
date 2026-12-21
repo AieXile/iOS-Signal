@@ -79,7 +79,8 @@ final class Preview extends View {
     final KeyMark.Generation generation=new KeyMark.Generation();
     final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG); final KeyMark mark=new KeyMark();
     final ChargeMark bolt=new ChargeMark();
-    int foreground(){return ((Screen)getContext()).ink;}
+    private Palette palette(){return ((Screen)getContext()).appearance.getPalette();}
+    int foreground(){return palette().getPreviewInk();}
     final Drawable absent=icon(R.drawable.stat_signal_signal_null_lte);
     private static final int[] single={
         R.drawable.stat_signal_signal_lte_single_0_os17,
@@ -197,7 +198,7 @@ final class Preview extends View {
         c.translate(getWidth()/2f,getHeight()/2f);c.scale(k,k);
         float start=-span*.5f+12;
         if(editing&&(left>0||margin>0)){
-            paint.setColor(0x22779ade);
+            paint.setColor(palette().getMonochrome()?0x22808080:0x22779ade);
             c.drawRoundRect(start,-14,start+left+timeWidth+margin,14,4,4,paint);
             paint.setColor(foreground());
         }

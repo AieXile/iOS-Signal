@@ -68,7 +68,7 @@ internal class Panel : Screen() {
             val scope = rememberCoroutineScope()
             LaunchedEffect(page) { if (page == 2) catalog.enter() }
             GlassPage(titles[page], scroll[page], tabs = { layer ->
-                LiquidBottomTabs({ page }, { page = it }, layer, titles.size) {
+                LiquidBottomTabs({ page }, { page = it }, layer, titles.size, monochrome = colors.monochrome) {
                     titles.forEachIndexed { i, title ->
                         LiquidBottomTab({
                             if (page == i) scope.launch { scroll[i].animateScrollToItem(0) }
@@ -212,8 +212,8 @@ internal class Panel : Screen() {
     private fun PreviewTitle(size: Int) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Label("状态栏预览",size,bold = true,modifier = Modifier.weight(1f))
-            Spacer(Modifier.size(6.dp).background(colors.blue,CircleShape))
-            Label(if (live.state.containsKey(SESSION)) "  系统界面" else "  本机状态",13,colors.blue,true)
+            Spacer(Modifier.size(6.dp).background(colors.accent,CircleShape))
+            Label(if (live.state.containsKey(SESSION)) "  系统界面" else "  本机状态",13,colors.accent,true)
         }
     }
 
@@ -233,8 +233,11 @@ internal class Panel : Screen() {
             Row(Modifier.clickable(interactionSource = null, indication = null) { diagnostics() }
                 .padding(18.dp,14.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Spacer(Modifier.size(9.dp).background(if (connected && (available < 0 || available == Match.ALL))
-                    Color(0xFF21B77E) else Color(0xFFF59D33), CircleShape))
+                val ready = connected && (available < 0 || available == Match.ALL)
+                val dot = if (colors.monochrome) {
+                    if (ready) Modifier.background(colors.ink, CircleShape) else Modifier.border(1.5.dp, colors.sub, CircleShape)
+                } else Modifier.background(if (ready) Color(0xFF21B77E) else Color(0xFFF59D33), CircleShape)
+                Spacer(Modifier.size(9.dp).then(dot))
                 Label(status,14,modifier = Modifier.weight(1f))
                 Symbol(Art.Next,colors.sub,16.dp)
             }
@@ -350,7 +353,7 @@ internal class Panel : Screen() {
                         drawIntoCanvas { glyph.render(it.nativeCanvas,0f,0f,size.width,tint) }
                     }
                     Label(item.title,16,modifier = Modifier.weight(1f).padding(start = 12.dp))
-                    if (item == custom) Symbol(Art.Check,colors.blue)
+                    if (item == custom) Symbol(Art.Check,colors.accent)
                 }
             }
         }

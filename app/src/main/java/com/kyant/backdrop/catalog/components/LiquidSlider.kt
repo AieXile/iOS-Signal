@@ -54,17 +54,20 @@ fun LiquidSlider(
     visibilityThreshold: Float,
     backdrop: Backdrop,
     modifier: Modifier = Modifier,
-    onFinished: () -> Unit = {}
+    onFinished: () -> Unit = {},
+    monochrome: Boolean = false
 ) {
     val currentValue by androidx.compose.runtime.rememberUpdatedState(value)
     val change by androidx.compose.runtime.rememberUpdatedState(onValueChange)
     val finish by androidx.compose.runtime.rememberUpdatedState(onFinished)
     val isLightTheme = !isSystemInDarkTheme()
     val accentColor =
-        if (isLightTheme) Color(0xFF0088FF)
+        if (monochrome) { if (isLightTheme) Color(0xFF161616) else Color(0xFFF5F5F5) }
+        else if (isLightTheme) Color(0xFF0088FF)
         else Color(0xFF0091FF)
     val trackColor =
-        if (isLightTheme) Color(0xFF787878).copy(0.2f)
+        if (monochrome) { if (isLightTheme) Color(0xFFDCDCDC) else Color(0xFF565656) }
+        else if (isLightTheme) Color(0xFF787878).copy(0.2f)
         else Color(0xFF787880).copy(0.36f)
 
     val trackBackdrop = rememberLayerBackdrop()
@@ -168,7 +171,7 @@ fun LiquidSlider(
                         lens(
                             10f.dp.toPx() * progress,
                             14f.dp.toPx() * progress,
-                            chromaticAberration = true
+                            chromaticAberration = !monochrome
                         )
                     },
                     highlight = {
