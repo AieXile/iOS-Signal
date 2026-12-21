@@ -45,7 +45,7 @@ final class ClockIcons {
             ClockGlyph.load(packages.getResourcesForApplication(module.getModuleApplicationInfo()));
         }catch(Exception unavailable){
             try{ClockGlyph.load(packages.getResourcesForApplication(Protocol.APP));}
-            catch(Exception ignored){return;}
+            catch(Exception ignored){ModuleLog.error("图标加载",ignored);return;}
         }
         if(ClockGlyph.available(Protocol.Symbol.ARROW))arrow=new ClockGlyph(Protocol.Symbol.ARROW);
     }
@@ -54,6 +54,7 @@ final class ClockIcons {
     private void changed(){
         focus=focusEnabled?events.focus():Protocol.Symbol.NONE;
         clocks.capsule(events.activity().color);
+        ModuleLog.event("时钟联动","胶囊="+(events.activity().color!=0)+" 专注图标="+(focus!=Protocol.Symbol.NONE)+" 定位指示="+locationActive);
         if(!enabled())returns.clear();
         for(ViewGroup row:rows){
             row.requestLayout();
@@ -126,7 +127,7 @@ final class ClockIcons {
                 try{
                     String name=(String)slot.invoke(icon);
                     if(name!=null&&(mask&ClockSlot.bit(name,events.vibrate()))!=0)row.requestLayout();
-                }catch(ReflectiveOperationException ignored){}
+                }catch(ReflectiveOperationException ignored){ModuleLog.error("图标布局",ignored);}
             }
             return result;
         });
@@ -150,7 +151,10 @@ final class ClockIcons {
                         }
                     }
                 }
-            }catch(Exception error){android.util.Log.w("iOS27StatusBar","Clock icon: "+Match.reason(error));}
+            }catch(Exception error){
+                clocks.diagnostics.error("时钟后图标",error);
+                android.util.Log.w("iOS27StatusBar","Clock icon: "+Match.reason(error));
+            }
             try{return chain.proceed();}
             finally{if(added!=null)exclusions.remove(added);}
         });
@@ -200,7 +204,7 @@ final class ClockIcons {
             copy.setBounds(0,0,36,36);
             copy.draw(new Canvas(b));
             return b;
-        }catch(RuntimeException ignored){return null;}
+        }catch(RuntimeException ignored){ModuleLog.error("图标缩略",ignored);return null;}
     }
     void preview(android.content.Intent message){
         message.putExtra("focus",events.focus().name()).putExtra("capsule",events.activity().color);
@@ -224,7 +228,7 @@ final class ClockIcons {
                         bits|=bit;
                         if(image!=null)message.putExtra("slot"+bit,image);
                     }else if(image!=null&&other<6)message.putExtra("other"+other++,image);
-                }catch(Exception ignored){}
+                }catch(Exception ignored){ModuleLog.error("状态预览",ignored);}
             }
             if(Boolean.TRUE.equals(locationActive))bits|=ClockSlot.LOCATION.bit;
             message.putExtra("slots",bits);
@@ -239,7 +243,7 @@ final class ClockIcons {
                     if((int)visibleState.invoke(v)!=0)continue;
                     Bitmap image=thumbnail(v);
                     if(image!=null)message.putExtra("app"+count++,image);
-                }catch(Exception ignored){}
+                }catch(Exception ignored){ModuleLog.error("图标预览",ignored);}
             }
             break;
         }
@@ -303,11 +307,14 @@ final class ClockIcons {
             key=null;
         }
         clock.setCompoundDrawablesRelative(drawables[0],drawables[1],drawables[2],drawables[3]);
-        clocks.badgeWidth(clock,drawables[2]==null?0:drawables[2].getBounds().width()+clock.getCompoundDrawablePadding());
+        int reserved=drawables[2]==null?0:drawables[2].getBounds().width()+clock.getCompoundDrawablePadding();
+        clocks.diagnostics.badge(reserved,symbol!=Protocol.Symbol.NONE&&reserved==0);
+        clocks.badgeWidth(clock,reserved);
         return key;
     }
 
     void updateMirror(ViewGroup layer,float fraction){
+        clocks.diagnostics.shade(fraction);
         if(!enabled())return;
         Protocol.BadgeReturn state=returns.computeIfAbsent(layer,key->new Protocol.BadgeReturn());
         if(!state.update(fraction)||active.isEmpty())return;
@@ -363,7 +370,7 @@ final class ClockIcons {
                     saved=canvas.save();
                     canvas.clipOutRect(icon);
                 }
-            }catch(ReflectiveOperationException|RuntimeException ignored){}
+            }catch(ReflectiveOperationException|RuntimeException ignored){ModuleLog.error("时钟镜像",ignored);}
             try{return chain.proceed();}
             finally{if(saved!=0)canvas.restoreToCount(saved);}
         });
@@ -462,7 +469,7 @@ final class ClockIcons {
                     apps.add(icon);
                     if(sync&&!hideApps)needed=Math.round(notificationTarget(clock)+2*icon.getResources().getDisplayMetrics().density);
                 }
-            }catch(RuntimeException ignored){}
+            }catch(RuntimeException ignored){ModuleLog.error("通知图标测量",ignored);}
             if(needed<=width||View.MeasureSpec.getMode(spec)!=View.MeasureSpec.EXACTLY)return chain.proceed();
             Object[] args=chain.getArgs().toArray();
             args[0]=View.MeasureSpec.makeMeasureSpec(needed,View.MeasureSpec.EXACTLY);
@@ -486,11 +493,11 @@ final class ClockIcons {
                             }
                         }
                     }
-                }catch(ReflectiveOperationException|RuntimeException ignored){}
+                }catch(ReflectiveOperationException|RuntimeException ignored){ModuleLog.error("通知图标绘制",ignored);}
             }
             if(!sync)return chain.proceed();
             float scale=1;
-            try{scale=scale(icon);}catch(Exception ignored){}
+            try{scale=scale(icon);}catch(Exception ignored){ModuleLog.error("通知图标缩放",ignored);}
             if(scale==1)return chain.proceed();
             Canvas canvas=(Canvas)chain.getArg(0);
             int saved=canvas.save();

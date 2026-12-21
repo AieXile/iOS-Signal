@@ -24,7 +24,8 @@ public final class Main extends XposedModule {
     private boolean initialized, textHook, arrowHook, wifiHook, vpnHook, mobileHook;
     private boolean mobileLayout, wifiLayout, mobileMismatch, wifiMismatch;
     private final Tuning tuning=new Tuning();
-    private final PlainMobile plain=new PlainMobile(tuning);
+    private final StatusFonts fonts=new StatusFonts(this::getModuleApplicationInfo);
+    private final PlainMobile plain=new PlainMobile(tuning,fonts);
     private final StatusClock clocks=new StatusClock(tuning);
     private final ClockIcons clockIcons=new ClockIcons(clocks);
     private final IconLayout icons=new IconLayout(tuning,this::hasLabel,()->style!=null&&this.hide);
@@ -38,6 +39,7 @@ public final class Main extends XposedModule {
     private Method mobileVisible,mobileTint;
     private Battery battery;
     private boolean batteryHook,inside;
+    private int batteryWeight;
     private int features(){
         int result=Match.features(textHook,getRat!=null,mobileHook&&!mobileMismatch,
             arrowHook,wifiHook&&!wifiMismatch,vpnHook,batteryHook);
@@ -55,34 +57,23 @@ public final class Main extends XposedModule {
         if(Protocol.SESSION.equals(k))this.ui.post(this::subscribePreview);
         else this.ui.post(this::command);
     };
-    private String layout(){
-        StringBuilder out=new StringBuilder("\n\n状态栏布局 · px\n");
-        try{
-            Class<?> window=Class.forName("android.view.WindowManagerGlobal");
-            Object manager=window.getMethod("getInstance").invoke(null);
-            Object roots=window.getMethod("getWindowViews").invoke(manager);
-            Set<String> seen=new LinkedHashSet<>();
-            ArrayDeque<View> queue=new ArrayDeque<>();
-            if(roots instanceof List<?>)for(Object obj:(List<?>)roots)if(obj instanceof View)queue.add((View)obj);
-            int budget=1800;
-            while(!queue.isEmpty()&&--budget>0&&out.length()<4200){
-                View v=queue.remove();
-                String type=v.getClass().getName(),id="";
-                if(v.getId()!=View.NO_ID)try{id=v.getResources().getResourceEntryName(v.getId());}catch(Exception ignored){}
-                String token=(id+" "+type.substring(type.lastIndexOf('.')+1)).toLowerCase(Locale.ROOT);
-                if(token.contains("notificationrow")||token.contains("notificationstack")||token.contains("remoteviews"))continue;
-                if((id.equals("clock")||id.equals("qs_footer_clock")||id.equals("oplus_qs_clock")||token.contains("wifi")||token.contains("mobile")||token.contains("signal")||
-                    token.contains("statusiconcontainer")||token.contains("bindablestatusbar")||token.contains("vpn")||token.contains("battery"))
-                    &&seen.add(type+"#"+id+v.isShown())){
-                    out.append(type).append(" #").append(id).append(" ").append(v.getWidth()).append("x")
-                        .append(v.getHeight()).append(" x=").append(Math.round(v.getX())).append(" visible=").append(v.isShown());
-                    if(v.getParent() instanceof View)out.append(" parent=").append(v.getParent().getClass().getSimpleName());
-                    out.append('\n');
-                }
-                if(v instanceof ViewGroup g)for(int n=0;n<g.getChildCount();n++)queue.add(g.getChildAt(n));
-            }
-            if(seen.isEmpty())out.append("未找到匹配视图");
-        }catch(Throwable e){out.append("运行布局不可用  ").append(e.getClass().getSimpleName());}
+    private String moduleDetails(){
+        StringBuilder out=new StringBuilder("字体与实际绘制 · px\n").append(fonts.report(ratWeight,batteryWeight))
+            .append("\n堆叠制式  ").append(labelPaint==null?"未绘制":labelPaint.report())
+            .append("\n单排制式  ").append(plain.paintReport());
+        if(batteryHook)try{out.append(battery.details());}catch(Exception e){ModuleLog.error("电池现场",e);}
+        out.append("\nVPN 合并条件=").append(merging()&&wifi&&vpn).append(" 角标宿主=").append(signals.size());
+        for(View icon:vpnViews)if(icon!=null&&icon.isAttachedToWindow())
+            out.append("\nVPN 原图标 ").append(LayoutReport.key(icon)).append(" shown=").append(icon.isShown())
+                .append(" α=").append(icon.getAlpha());
+        if(style!=null)out.append("\n\n").append(style.usage());
+        for(ViewGroup host:mobileViews){
+            if(host==null||!host.isAttachedToWindow())continue;
+            Gap g=gapOf(host);
+            if(g!=null)out.append("\n切网 ").append(LayoutReport.key(host)).append(" 托管=").append(g.managed)
+                .append(" Wi-Fi占位=").append(g.measuredWifi).append(" 预留=").append(g.reserved)
+                .append(" 修正=").append(g.applied).append(" 等待=").append(g.waiting()).append(" 绘制=").append(g.labelShown);
+        }
         return out.toString();
     }
     private String previewToken="";
@@ -105,18 +96,25 @@ public final class Main extends XposedModule {
                 .putExtra("wifi",wifi).putExtra("vpn",vpn).putExtra("cell",cell);
             String label=plain.visibleNetwork();
             response.putExtra("rat",label.isEmpty()?rat:label);
-            if(batteryHook)try{battery.preview(response);}catch(Throwable ignored){}
-            try{clockIcons.preview(response);}catch(Throwable ignored){}
+            if(batteryHook)try{battery.preview(response);}catch(Throwable ignored){ModuleLog.error("电池预览",ignored);}
+            try{clockIcons.preview(response);}catch(Throwable ignored){ModuleLog.error("时钟预览",ignored);}
             watch.preview(app,response,()->{
                 if(!token.equals(previewToken)||SystemClock.elapsedRealtime()>=previewUntil)return;
-                try{app.sendBroadcast(response);}catch(RuntimeException ignored){}
+                try{app.sendBroadcast(response);}catch(RuntimeException ignored){ModuleLog.error("预览广播",ignored);}
                 ui.postDelayed(samplePreview,1200);
             });
-        }catch(Throwable ignored){}
+        }catch(Throwable ignored){ModuleLog.error("预览数据",ignored);}
     }
+    private String lastClear="";
     private void command(){
         try{
             if(!initialized)return;
+            String clear=channel.getString("clearLogs","");
+            if(!clear.isEmpty()&&!clear.equals(lastClear)){
+                lastClear=clear;
+                ModuleLog.clear();
+                clocks.diagnostics.clear();
+            }
             String nonce=channel.getString("probe","");
             if(nonce.length()!=36||nonce.equals(lastProbe))return;
             Application app=(Application)Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null);
@@ -128,7 +126,7 @@ public final class Main extends XposedModule {
             String styleStatus=!styleEnabled?"已关闭内置图标":style==null?"内置图标未加载":style.summary();
             lines.append("内置图标  ").append(style==null?styleStatus:style.report()).append('\n');
             lines.append("接口匹配  ").append(Integer.bitCount(mask)).append("/").append(Match.COUNT).append('\n');
-            String[] labels={"隐藏小字","大号制式","隐藏箭头","VPN 合并","充电图标"};
+            String[] labels={"隐藏小字","大号制式","隐藏箭头","VPN 合并","电池布局"};
             for(int n=0;n<labels.length;n++)lines.append(labels[n]).append((mask&(1<<n))!=0?"  匹配\n":"  跳过\n");
             if(mobileMismatch)lines.append("大号制式跳过  compose_view 缺失或布局不兼容\n");
             if(wifiMismatch)lines.append("VPN 合并跳过  wifi_signal 缺失或类型不兼容\n");
@@ -153,25 +151,37 @@ public final class Main extends XposedModule {
                 .append("  Wi-Fi 同行 ").append(wifiOnRow.size())
                 .append("\n生效设置  hide=").append(hide).append(" large=").append(large)
                 .append(" arrows=").append(arrows).append(" merge=").append(merge)
+                .append("\n苹果字重（0 跟随系统）  制式=").append(ratWeight).append("  电量=").append(batteryWeight)
                 .append("\n充电图标  ").append(inside?"内置":"外置");
             if(batteryHook)lines.append("  ").append(battery.report());
-            if(!ok||channel.getBoolean("manual",false))lines.append(layout());
+            boolean collect=!ok||channel.getBoolean("manual",false);
+            String clockDetails="",moduleDetails="";
+            if(collect){
+                String rendering="";
+                try{rendering=moduleDetails();}catch(RuntimeException e){ModuleLog.error("绘制现场",e);}
+                String layout=LayoutReport.collect();
+                try{clockDetails=Protocol.bounded(clocks.details(),Protocol.CLOCK_LIMIT);}
+                catch(RuntimeException e){ModuleLog.error("时钟诊断",e);clockDetails="时钟现场不可用 "+e.getClass().getSimpleName();}
+                moduleDetails=Protocol.bounded(ProcessDiagnostics.lastExits()+"\n"+rendering+"\n\nSystemUI · "+ModuleLog.report()+"\n\n"+layout,Protocol.MODULE_LIMIT);
+            }
             app.sendBroadcast(new Intent(Protocol.RESPONSE).setPackage(Protocol.APP)
                 .putExtra("probe",nonce).putExtra("ok",ok)
                 .putExtra("version",Protocol.VERSION).putExtra("features",mask)
                 .putExtra("textReached",plain.typeSeen||textSeen.get())
                 .putExtra("style",styleEnabled).putExtra("styleOk",styleOk).putExtra("styleStatus",styleStatus)
-                .putExtra("summary",lines.toString()));
+                .putExtra("clockDetails",clockDetails)
+                .putExtra("moduleDetails",moduleDetails)
+                .putExtra("summary",Protocol.bounded(lines.toString(),Protocol.SUMMARY_LIMIT)));
             lastProbe=nonce;
-        }catch(Throwable e){warn(e);}
+        }catch(Throwable e){warn("诊断响应",e);}
     }
     private interface Installer {void install(ClassLoader cl)throws Exception;}
     private boolean install(String feature,ClassLoader cl,Installer installer){
         try{installer.install(cl);hooks.put(feature,"就绪");return true;}
-        catch(Throwable e){hooks.put(feature,"跳过 · "+Match.reason(e));warn(e);return false;}
+        catch(Throwable e){hooks.put(feature,"跳过 · "+Match.reason(e));warn(feature,e);return false;}
     }
     private final AtomicBoolean ready=new AtomicBoolean(), textSeen=new AtomicBoolean(), wifiSeen=new AtomicBoolean();
-    private volatile boolean appleRat;
+    private volatile int ratWeight;
     private volatile boolean hide=true, merge=true, wifi=false, vpn=false, cell=false, arrows=true, large=true;
     private NetworkWatch watch;
     private Object arrowState;
@@ -207,28 +217,38 @@ public final class Main extends XposedModule {
     private int signalId;
     private final SharedPreferences.OnSharedPreferenceChangeListener listener=(p,k)->ui.post(this::refresh);
 
+    private int fontWeight(Protocol.AppleFont font){
+        return Protocol.AppleFont.resolve(prefs.getBoolean(font.enabled,false),prefs.getBoolean(font.custom,false),
+            prefs.getInt(font.weight,Protocol.REGULAR));
+    }
     private void refresh(){
         try {
             hide=prefs.getBoolean("hide",true);
             merge=prefs.getBoolean("merge",true);
             arrows=prefs.getBoolean("arrows",true);
-            appleRat=prefs.getBoolean(Protocol.APPLE_RAT,false);
+            ratWeight=fontWeight(Protocol.AppleFont.RAT);
             large=prefs.getBoolean("large",true);
+            batteryWeight=fontWeight(Protocol.AppleFont.BATTERY);
             inside=prefs.getBoolean("inside",false);
             tuning.read(o->prefs.getInt(o.key,o.initial));
             clocks.refresh();
             clockIcons.refresh(prefs);
             icons.refresh();
-            if(batteryHook)battery.setInside(inside);
-            if(arrowState!=null)try{writeState.invoke(arrowState,Boolean.valueOf(arrows));}catch(Throwable e){warn(e);}
+            if(batteryHook)battery.settings(inside,batteryWeight);
+            if(arrowState!=null)try{writeState.invoke(arrowState,Boolean.valueOf(arrows));}catch(Throwable e){warn("箭头设置",e);}
             updateMobiles();
             watch.signal();
             refreshVpn();
             redraw();
+            ModuleLog.event("生效设置","隐藏="+hide+" 大字="+large+" 箭头隐藏="+arrows+" VPN合并="+merge+
+                " 制式字重="+ratWeight+" 电池字重="+batteryWeight+" 内置充电="+inside+" "+tuning.summary());
             Log.i(TAG,"settings hide="+hide+" merge="+merge);
-        } catch(Throwable e){warn(e);}
+        } catch(Throwable e){warn("应用设置",e);}
     }
-    private static void warn(Throwable e){Log.w(TAG,"Skipped: "+e.getClass().getSimpleName()+" "+e.getMessage());}
+    private static void warn(String stage,Throwable e){
+        ModuleLog.error(stage,e);
+        Log.w(TAG,stage+" skipped: "+e.getClass().getSimpleName());
+    }
     private void redraw(){
         for(View v:new ArrayList<>(wifiViews)) if(v!=null){
             if(v instanceof ViewGroup)attach((ViewGroup)v);
@@ -244,10 +264,11 @@ public final class Main extends XposedModule {
     }
     private void networkChanged(boolean w,boolean c,boolean v){
         wifi=w;cell=c;vpn=v;
+        ModuleLog.event("网络","Wi-Fi="+w+" 移动数据="+c+" VPN="+v+" 控制器="+(watch!=null&&watch.usingController));
         try{
             redraw();
             updateMobiles();
-        }catch(Throwable e){warn(e);}
+        }catch(Throwable e){warn("更新网络",e);}
     }
     private void setupState(ClassLoader cl)throws Exception{
             Class<?> sk=Class.forName("androidx.compose.runtime.SnapshotStateKt",false,cl);
@@ -267,11 +288,11 @@ public final class Main extends XposedModule {
             if(Modifier.isStatic(getter.getModifiers())||!getter.getReturnType().getName().endsWith(".OplusNetworkTypeText"))
                 throw new NoSuchMethodException("getNetworkTypeText → OplusNetworkTypeText");
             getter.setAccessible(true);getRat=getter;
-        }catch(Throwable e){hooks.put("大号制式","跳过 · "+Match.reason(e));}
+        }catch(Throwable e){ModuleLog.error("制式接口",e);hooks.put("大号制式","跳过 · "+Match.reason(e));}
             hook(m).intercept(chain->{
                 observeRat(chain.getArg(1));
                 boolean blank=hide||showLarge();
-                if(state!=null)try{blank=Boolean.TRUE.equals(readState.invoke(state));}catch(Throwable ignored){}
+                if(state!=null)try{blank=Boolean.TRUE.equals(readState.invoke(state));}catch(Throwable ignored){ModuleLog.error("制式状态",ignored);}
                 if(textSeen.compareAndSet(false,true)) Log.i(TAG,"Compose network text reached");
                 Object[] args=chain.getArgs().toArray();
                 // Supply transparent Color only to the RAT label, keeping its original semantics.
@@ -286,7 +307,7 @@ public final class Main extends XposedModule {
         hook(m).intercept(chain->{
             roamSeen=true;
             boolean blank=hide;
-            if(roamState!=null)try{blank=Boolean.TRUE.equals(readState.invoke(roamState));}catch(Throwable ignored){}
+            if(roamState!=null)try{blank=Boolean.TRUE.equals(readState.invoke(roamState));}catch(Throwable ignored){ModuleLog.error("漫游状态",ignored);}
             Object[] args=chain.getArgs().toArray();
             if(blank)args[2]=Long.valueOf(0L);
             args[8]=Integer.valueOf(((Integer)args[8]&~(7<<7))|(4<<7));
@@ -303,9 +324,9 @@ public final class Main extends XposedModule {
                 ViewGroup host=(ViewGroup)chain.getThisObject();
                 row=plain.attach(host);
                 if(row!=null)watch.start(host.getContext());
-            }catch(Throwable e){warn(e);}
+            }catch(Throwable e){warn("单排挂载",e);}
             Object result=chain.proceed();
-            if(row!=null)try{row.draw((Canvas)chain.getArg(0));}catch(Throwable ignored){}
+            if(row!=null)try{row.draw((Canvas)chain.getArg(0));}catch(Throwable ignored){ModuleLog.error("单排绘制",ignored);}
             return result;
         });
     }
@@ -327,7 +348,7 @@ public final class Main extends XposedModule {
                     String name=raw==null?"":raw.getClass().getName();
                     plain.model(view,Protocol.label(name.substring(name.lastIndexOf('$')+1)));
                 }
-            }catch(Throwable ignored){}
+            }catch(Throwable ignored){ModuleLog.error("单排绑定",ignored);}
             return result;
         });
     }
@@ -340,10 +361,11 @@ public final class Main extends XposedModule {
             lastType=name;
             String next=Protocol.label(name);
             if(!rat.equals(next)){
+                ModuleLog.event("堆叠制式",name+" → "+(next.isEmpty()?"无":next));
                 rat=next;
                 ui.removeCallbacks(updateMobile);ui.post(updateMobile);
             }
-        }catch(Throwable error){
+        }catch(Throwable error){ModuleLog.error("制式模型",error);
             lastType=error.getClass().getSimpleName();
             if(!rat.isEmpty()){rat="";ui.post(updateMobile);}
         }
@@ -355,17 +377,17 @@ public final class Main extends XposedModule {
             arrowsSeen=true;
             Object result=chain.proceed();
             boolean blank=arrows;
-            if(arrowState!=null)try{blank=Boolean.TRUE.equals(readState.invoke(arrowState));}catch(Throwable ignored){}
+            if(arrowState!=null)try{blank=Boolean.TRUE.equals(readState.invoke(arrowState));}catch(Throwable ignored){ModuleLog.error("箭头读取",ignored);}
             if(blank)return Integer.valueOf(0);
             return result;
         });
     }
     private void updateMobiles(){
-        plain.settings(hide,arrows,large&&cell&&!wifi,appleRat);
-        try{if(roamState!=null)writeState.invoke(roamState,Boolean.valueOf(hide));}catch(Throwable ignored){}
-        try{if(state!=null)writeState.invoke(state,Boolean.valueOf(hide||showLarge()));}catch(Throwable ignored){}
+        plain.settings(hide,arrows,large&&cell&&!wifi,ratWeight);
+        try{if(roamState!=null)writeState.invoke(roamState,Boolean.valueOf(hide));}catch(Throwable ignored){ModuleLog.error("漫游写入",ignored);}
+        try{if(state!=null)writeState.invoke(state,Boolean.valueOf(hide||showLarge()));}catch(Throwable ignored){ModuleLog.error("制式写入",ignored);}
         for(ViewGroup host:new ArrayList<>(mobileViews)){
-            if(host!=null)try{applySpace(host);host.postInvalidateOnAnimation();}catch(Throwable ignored){}
+            if(host!=null)try{applySpace(host);host.postInvalidateOnAnimation();}catch(Throwable ignored){ModuleLog.error("信号刷新",ignored);}
         }
     }
     private View compose(ViewGroup host){
@@ -456,6 +478,7 @@ public final class Main extends XposedModule {
             host.removeCallbacks(remeasure);
             if(waitUntil>0)host.postDelayed(remeasure,waitUntil-now+1);
             int next=Protocol.allocation(present,showLarge(),waitUntil>0,compact.contains(host),sharedWidth(),d);
+            if(changed||next!=reserved)ModuleLog.event("切网占位","Wi-Fi="+present+" 预留="+next+" 等待="+(waitUntil>0));
             // Only the single layout that exchanges two occupied slots needs
             // to discard the stale X origin; all other ROM motion is untouched.
             if(changed){
@@ -532,10 +555,11 @@ public final class Main extends XposedModule {
                     &&content.isShown()&&((Integer)mobileVisible.invoke(host))==0;
                 if(draw!=labelShown){
                     labelShown=draw;
+                    ModuleLog.event("堆叠大字","绘制="+draw+" 预留="+reserved+" 制式="+rat);
                     entering=draw&&android.animation.ValueAnimator.areAnimatorsEnabled()?SystemClock.uptimeMillis():0;
                     host.invalidate();
                 }
-            }catch(Throwable ignored){shift(0);entering=0;}
+            }catch(Throwable ignored){ModuleLog.error("信号间距",ignored);shift(0);entering=0;}
             return true;
         }
         float opacity(){
@@ -570,7 +594,7 @@ public final class Main extends XposedModule {
                         if(end>=0&&Float.isFinite(end))distance.setFloat(s,end);
                     }
                 }
-            }catch(Throwable ignored){}
+            }catch(Throwable ignored){ModuleLog.error("切网布局",ignored);}
             return chain.proceed();
         });
         hook(measure).intercept(chain->{
@@ -584,16 +608,17 @@ public final class Main extends XposedModule {
                     if(g==null&&v instanceof ViewGroup h)g=gapOf(h);
                 }
                 if(g!=null)g.measure(active);
-            }catch(Throwable ignored){if(g!=null)g.clearMeasure();}
+            }catch(Throwable ignored){ModuleLog.error("切网测量",ignored);if(g!=null)g.clearMeasure();}
             return chain.proceed();
         });
     }
     private void setCompact(ViewGroup host,boolean next){
         if(!(next?compact.add(host):compact.remove(host)))return;
         if(next)compactions++;
+        ModuleLog.event("堆叠避让","收窄="+next);
         // Never mutate a child's LayoutParams inside StatusIconContainer.onLayout.
         host.post(()->{
-            if(host.isAttachedToWindow())try{applySpace(host);host.invalidate();}catch(Throwable ignored){}
+            if(host.isAttachedToWindow())try{applySpace(host);host.invalidate();}catch(Throwable ignored){ModuleLog.error("收窄恢复",ignored);}
         });
     }
     private void setupCloud(ClassLoader cl)throws Exception{
@@ -629,7 +654,7 @@ public final class Main extends XposedModule {
                         left=((Number)first.invoke(pair)).intValue();
                         right=((Number)second.invoke(pair)).intValue();
                     }
-                }catch(ReflectiveOperationException|RuntimeException ignored){/* Restore on unsupported ROMs. */}
+                }catch(ReflectiveOperationException|RuntimeException ignored){ModuleLog.error("时钟避让",ignored);/* Restore on unsupported ROMs. */}
                 clockIcons.avoidCloud(container,clock,hidden,left,right);
             }
             for(int i=0;i<container.getChildCount();i++){
@@ -675,11 +700,12 @@ public final class Main extends XposedModule {
                             Protocol.cloudOverlap(right,nativeWidth,fullLabel,r.left,r.right,wasCompact?Math.round(d):0)){
                         small=true;break;
                     }
-                }catch(Throwable ignored){/* Fall back to native visibility on ROM changes. */}
+                }catch(Throwable ignored){ModuleLog.error("信号避让",ignored);/* Fall back to native visibility on ROM changes. */}
                 finally{
                     if(single==null)setCompact(host,small);
                     else if(single.compact!=small){
                         single.compact=small;
+                        ModuleLog.event("单排避让","收窄="+small);
                         if(small)compactions++;
                         host.postInvalidateOnAnimation();
                     }
@@ -692,8 +718,8 @@ public final class Main extends XposedModule {
         Class<?> type=Match.owner(cl,"com.oplus.systemui.statusbar.pipeline.shared.ui.view.OplusSingleBindableStatusBarComposeIconView").asSubclass(ViewGroup.class);
         mobileSlot=Match.instance(type,false,"getSlot",String.class);
         mobileVisible=Match.instance(type,false,"getVisibleState",int.class);
-        try{mobileTint=Match.instance(type,false,"getLastAppliedTint",int.class);}catch(Exception ignored){}
-        try{mobileOffset=Match.instance(type,false,"getTransXForCoord",float.class);}catch(Exception ignored){}
+        try{mobileTint=Match.instance(type,false,"getLastAppliedTint",int.class);}catch(Exception ignored){ModuleLog.error("信号色接口",ignored);}
+        try{mobileOffset=Match.instance(type,false,"getTransXForCoord",float.class);}catch(Exception ignored){ModuleLog.error("信号偏移接口",ignored);}
         Method draw=Match.instance(type,true,"dispatchDraw",void.class,Canvas.class);
         try{
             hook(Match.instance(type,true,"dump",void.class,java.io.PrintWriter.class,String[].class)).intercept(chain->{
@@ -737,8 +763,9 @@ public final class Main extends XposedModule {
                 if(labelPaint==null)labelPaint=new KeyMark.Generation();
                 int color=tint(host,null);
                 if(g!=null)color=(color&0xffffff)|(Math.round(Color.alpha(color)*g.opacity())<<24);
-                labelPaint.drawFitted((Canvas)chain.getArg(0),rat,start,available,host.getHeight()*.5f,d,color,tuning.labelScale(),appleRat);
-            }catch(Throwable ignored){}
+                labelPaint.drawFitted((Canvas)chain.getArg(0),rat,start,available,host.getHeight()*.5f,d,color,tuning.labelScale(),
+                    fonts.face(host,Protocol.AppleFont.RAT,ratWeight));
+            }catch(Throwable ignored){ModuleLog.error("堆叠绘制",ignored);}
             return result;
         });
     }
@@ -751,7 +778,7 @@ public final class Main extends XposedModule {
             try{
                 Object owner=chain.getThisObject();
                 watch.securityChanged(()->(Boolean)enabled.invoke(owner));
-            }catch(Throwable ignored){}
+            }catch(Throwable ignored){ModuleLog.error("VPN 回调",ignored);}
             return result;
         });
     }
@@ -760,7 +787,7 @@ public final class Main extends XposedModule {
             if(!"vpn".equals(getSlot.invoke(icon)))return false;
             vpnViews.add(icon);
             return true;
-        }catch(Throwable ignored){return false;}
+        }catch(Throwable ignored){ModuleLog.error("VPN 插槽",ignored);return false;}
     }
     private void setupVpn(ClassLoader cl)throws Exception{
         Class<?> icon=Class.forName(PKG+".statusbar.StatusBarIconView",false,cl);
@@ -789,21 +816,21 @@ public final class Main extends XposedModule {
                 int color=decorColor.getInt(dot);
                 if(Color.alpha(color)!=0)return color;
             }
-        }catch(Throwable ignored){}
+        }catch(Throwable ignored){ModuleLog.error("装饰颜色",ignored);}
         Method tintMethod=img==null?mobileTint:appliedTint;
         if(tintMethod!=null)try{
             int actual=(Integer)tintMethod.invoke(host);
             if(Color.alpha(actual)>0)return actual;
-        }catch(Throwable ignored){}
+        }catch(Throwable ignored){ModuleLog.error("图标染色",ignored);}
         if(img==null)return Color.WHITE;
         ColorStateList t=img.getImageTintList();
         if(t!=null)return t.getColorForState(img.getDrawableState(),t.getDefaultColor());
         ColorFilter f=img.getColorFilter();
-        if(f instanceof PorterDuffColorFilter)try{return (Integer)f.getClass().getMethod("getColor").invoke(f);}catch(Throwable ignored){}
+        if(f instanceof PorterDuffColorFilter)try{return (Integer)f.getClass().getMethod("getColor").invoke(f);}catch(Throwable ignored){ModuleLog.error("滤镜",ignored);}
         if(f instanceof BlendModeColorFilter)return ((BlendModeColorFilter)f).getColor();
         if(img.getDrawable()!=null){
             f=img.getDrawable().getColorFilter();
-            if(f instanceof PorterDuffColorFilter)try{return (Integer)f.getClass().getMethod("getColor").invoke(f);}catch(Throwable ignored){}
+            if(f instanceof PorterDuffColorFilter)try{return (Integer)f.getClass().getMethod("getColor").invoke(f);}catch(Throwable ignored){ModuleLog.error("滤镜回退",ignored);}
             if(f instanceof BlendModeColorFilter)return ((BlendModeColorFilter)f).getColor();
         }
         return Color.WHITE;
@@ -818,7 +845,7 @@ public final class Main extends XposedModule {
                 float d=Math.min(img.getResources().getDisplayMetrics().density,Math.min(img.getWidth()/19f,img.getHeight()/14f));
                 // Keep the rotated teeth inside the Wi-Fi ImageView's clipping bounds.
                 if(d>0)badge.draw(canvas,img.getWidth()-4.1f*d,img.getHeight()-4.8f*d,d,tint(host,img));
-            }catch(Throwable ignored){}
+            }catch(Throwable ignored){ModuleLog.error("VPN 角标",ignored);}
         }
         @Override public void setAlpha(int a){}
         @Override public void setColorFilter(ColorFilter f){}
@@ -840,6 +867,7 @@ public final class Main extends XposedModule {
         Corner old=ref==null?null:ref.get();
         boolean wanted=merging()&&wifi&&vpn;
         if(old!=null&&(!wanted||old.img!=child)){
+            ModuleLog.event("VPN 角标","移除");
             old.img.getOverlay().remove(old);
             old.img.invalidate();
             signals.remove(host);
@@ -853,6 +881,7 @@ public final class Main extends XposedModule {
         }
         Corner mark=new Corner(host,img);
         mark.setBounds(0,0,img.getWidth(),img.getHeight());
+        ModuleLog.event("VPN 角标","挂载");
         img.getOverlay().add(mark);
         signals.put(host,new WeakReference<>(mark));
         img.postInvalidateOnAnimation();
@@ -861,8 +890,8 @@ public final class Main extends XposedModule {
         Class<?> type=Match.owner(cl,"com.oplus.systemui.statusbar.phone.signal.widget.OplusModernStatusBarWifiView").asSubclass(ViewGroup.class);
         visibleState=Match.instance(type,false,"getVisibleState",int.class);
         Method draw=Match.instance(type,true,"dispatchDraw",void.class,Canvas.class);
-        try{wifiOffset=Match.instance(type,false,"getTransXForCoord",float.class);}catch(Throwable ignored){}
-        try{appliedTint=Match.instance(type,false,"getLastAppliedTint",int.class);}catch(Throwable e){warn(e);}
+        try{wifiOffset=Match.instance(type,false,"getTransXForCoord",float.class);}catch(Throwable ignored){ModuleLog.error("Wi-Fi 偏移接口",ignored);}
+        try{appliedTint=Match.instance(type,false,"getLastAppliedTint",int.class);}catch(Throwable e){warn("无线颜色接口",e);}
         try{
             iconType=Class.forName(PKG+".statusbar.StatusBarIconView",false,cl);
             decorColor=iconType.getDeclaredField("mDecorColor");
@@ -874,7 +903,7 @@ public final class Main extends XposedModule {
                 else if(parent instanceof ViewGroup&&mobileViews.contains(parent))((View)parent).postInvalidateOnAnimation();
                 return result;
             });
-        }catch(Throwable e){warn(e);}
+        }catch(Throwable e){warn("无线状态",e);}
         try{
             Class<?> base=Class.forName(PKG+".statusbar.pipeline.shared.ui.view.ModernStatusBarView",false,cl);
             for(Method method:base.getDeclaredMethods()){
@@ -886,9 +915,9 @@ public final class Main extends XposedModule {
                     return result;
                 });
             }
-        }catch(Throwable e){warn(e);}
+        }catch(Throwable e){warn("无线图标",e);}
         hook(draw).intercept(chain->{
-            try{attach((ViewGroup)chain.getThisObject());}catch(Throwable ignored){}
+            try{attach((ViewGroup)chain.getThisObject());}catch(Throwable ignored){ModuleLog.error("Wi-Fi 布局",ignored);}
             return chain.proceed();
         });
         Log.i(TAG,"Wi-Fi corner ready");
@@ -897,12 +926,12 @@ public final class Main extends XposedModule {
         Class<?> type=Class.forName(PKG+".statusbar.policy.Clock",false,cl).asSubclass(TextView.class);
         hook(type.getDeclaredConstructor(Context.class,android.util.AttributeSet.class,int.class)).intercept(chain->{
             Object result=chain.proceed();
-            try{clocks.watch((TextView)chain.getThisObject());}catch(Throwable e){warn(e);}
+            try{clocks.watch((TextView)chain.getThisObject());}catch(Throwable e){warn("时钟挂载",e);}
             return result;
         });
         hook(Match.instance(type,true,"getSmallTime",CharSequence.class)).intercept(chain->{
             Object result=chain.proceed();
-            try{clocks.apply((TextView)chain.getThisObject());}catch(Throwable e){warn(e);}
+            try{clocks.apply((TextView)chain.getThisObject());}catch(Throwable e){warn("时钟刷新",e);}
             return result;
         });
     }
@@ -911,7 +940,7 @@ public final class Main extends XposedModule {
         icons.resolve(cl);
         hook(Match.instance(row,true,"onLayout",void.class,boolean.class,int.class,int.class,int.class,int.class)).intercept(chain->{
             Object result=chain.proceed();
-            try{icons.observe((ViewGroup)chain.getThisObject());}catch(Throwable e){warn(e);}
+            try{icons.observe((ViewGroup)chain.getThisObject());}catch(Throwable e){warn("图标容器",e);}
             return result;
         });
     }
@@ -932,7 +961,7 @@ public final class Main extends XposedModule {
                         if(id!=0&&view.findViewById(id) instanceof TextView clock)clocks.apply(clock);
                     }
                 }
-            }catch(Throwable e){warn(e);}
+            }catch(Throwable e){warn("下拉镜像",e);}
             return chain.proceed();
         });
     }
@@ -993,7 +1022,7 @@ public final class Main extends XposedModule {
                     }
                     break;
                 }
-            }catch(Throwable e){warn(e);}
+            }catch(Throwable e){warn("时钟过渡",e);}
             return result;
         });
     }
@@ -1013,7 +1042,7 @@ public final class Main extends XposedModule {
             try{
                 if(container.get(chain.getThisObject()) instanceof ViewGroup layer)
                     clockIcons.updateMirror(layer,(float)chain.getArg(0));
-            }catch(Throwable e){warn(e);}
+            }catch(Throwable e){warn("控制中心",e);}
             return result;
         });
     }
@@ -1060,7 +1089,7 @@ public final class Main extends XposedModule {
                     float ratio=pixels/size;
                     if(footer)scaleClock(clock,fraction,ratio,false);
                     if(layer!=null)scaleClock(layer,fraction,ratio,true);
-                }catch(Throwable e){warn(e);}
+                }catch(Throwable e){warn("时钟缩放",e);}
                 return result;
             });
         }
@@ -1071,48 +1100,50 @@ public final class Main extends XposedModule {
         view.setScaleY(scale);
     }
     private void setupBattery(ClassLoader cl)throws Exception{
-        Battery b=new Battery(cl);
+        Battery b=new Battery(cl,fonts);
         hook(b.drawContent).intercept(chain->{
             try{
                 if(b.draw((android.graphics.drawable.Drawable)chain.getThisObject(),
                         (Canvas)chain.getArg(0),(RectF)chain.getArg(1)))return null;
-            }catch(Throwable error){warn(error);}
+            }catch(Throwable error){warn("电池绘制",error);}
             return chain.proceed();
         });
         hook(b.iconChanged).intercept(chain->{
             Object result=chain.proceed();
-            try{b.changed((ViewGroup)chain.getThisObject());}catch(Throwable error){warn(error);}
+            try{b.changed((ViewGroup)chain.getThisObject());}catch(Throwable error){warn("电池图标",error);}
             return result;
         });
         hook(b.chargeChanged).intercept(chain->{
             Object result=chain.proceed();
-            try{b.updateCharge((ViewGroup)chain.getThisObject(),chain.getArg(0));}catch(Throwable error){warn(error);}
+            try{b.updateCharge((ViewGroup)chain.getThisObject(),chain.getArg(0));}catch(Throwable error){warn("充电更新",error);}
             return result;
         });
         hook(b.bindCharge).intercept(chain->{
             Object result=chain.proceed();
-            try{b.updateCharge((ViewGroup)chain.getArg(1),chain.getArg(2));}catch(Throwable error){warn(error);}
+            try{b.updateCharge((ViewGroup)chain.getArg(1),chain.getArg(2));}catch(Throwable error){warn("充电绑定",error);}
             return result;
         });
         hook(b.dispatch).intercept(chain->{
-            try{b.observe((ViewGroup)chain.getThisObject());}catch(Throwable error){warn(error);}
+            try{b.observe((ViewGroup)chain.getThisObject());}catch(Throwable error){warn("电池布局",error);}
             return chain.proceed();
         });
-        battery=b;b.start(inside);
+        battery=b;b.start(inside,batteryWeight);
     }
     @Override public void onPackageReady(PackageReadyParam p){
         if(!PKG.equals(p.getPackageName()) || !PKG.equals(Application.getProcessName()) || !ready.compareAndSet(false,true))return;
         ui=new Handler(Looper.getMainLooper());
+        ModuleLog.event("模块","进入 SystemUI "+Protocol.VERSION);
         try{log(Log.INFO,TAG,"SystemUI entry "+Protocol.VERSION+" / API "+Build.VERSION.SDK_INT);}catch(Throwable ignored){}
         try{
             channel=getRemotePreferences(Protocol.CHANNEL);
             lastProbe=channel.getString("probe","");
+            lastClear=channel.getString("clearLogs","");
             channel.registerOnSharedPreferenceChangeListener(commands);
-        }catch(Throwable e){warn(e);}
+        }catch(Throwable e){warn("诊断注册",e);}
         ClassLoader cl=p.getClassLoader();
         watch=new NetworkWatch(ui,this::networkChanged);
         try{prefs=getRemotePreferences("icons");prefs.registerOnSharedPreferenceChangeListener(listener);refresh();}
-        catch(Throwable e){prefs=null;hooks.put("设置通道",Match.reason(e));warn(e);}
+        catch(Throwable e){prefs=null;hooks.put("设置通道",Match.reason(e));warn("设置通道",e);}
         if(prefs!=null){
             install("内置图标入口",cl,loader->{
                 styleEnabled=prefs.getBoolean("style",true);
@@ -1124,6 +1155,8 @@ public final class Main extends XposedModule {
             });
             batteryHook=install("电池布局",cl,this::setupBattery);
             install("状态栏时钟",cl,this::setupClock);
+            install("时钟显示诊断",cl,loader->clocks.diagnostics.installModel(this,loader));
+            install("时钟区域诊断",cl,loader->clocks.diagnostics.installArea(this,loader));
             install("ColorOS 时钟测量",cl,loader->clocks.installMeasure(this,loader));
             install("时钟后图标",cl,loader->clockIcons.installStatus(this,loader));
             install("定位自动补位",cl,loader->clockIcons.installLocation(this,loader));
@@ -1161,6 +1194,7 @@ public final class Main extends XposedModule {
                 install("切网占位",cl,this::setupHandover);
         }
         initialized=true;
+        ModuleLog.event("模块","初始化完成");
         try{log(Log.INFO,TAG,"Ready "+hooks.toString());}catch(Throwable ignored){}
     }
 }

@@ -18,7 +18,8 @@ final class Survey {
         job.execute(()->{
             String result;
             try{result=collect(app);}
-            catch(Exception e){result="扫描受限  "+e.getClass().getSimpleName();}
+            catch(Exception e){ModuleLog.error("静态扫描",e);result="扫描受限  "+e.getClass().getSimpleName();}
+            result=ProcessDiagnostics.appReport(app,local)+"\n应用 · "+ModuleLog.report()+"\n\n"+result;
             if(base.equals(local.getString("report",""))){
                 local.edit().putString("survey",result).apply();
                 onReady.run();
@@ -37,7 +38,7 @@ final class Survey {
             long bytes=0;
             for(String file:paths(ctx))bytes+=new File(file).length();
             return String.format(Locale.ROOT,"约 %.1f MB",bytes/1048576.0);
-        }catch(Exception e){return "容量未知";}
+        }catch(Exception e){ModuleLog.error("APK 大小",e);return "容量未知";}
     }
     static void archive(Context ctx,String report,OutputStream stream)throws Exception{
         try(ZipOutputStream zip=new ZipOutputStream(stream)){
@@ -58,17 +59,13 @@ final class Survey {
         StringBuilder log=new StringBuilder("系统界面静态扫描 · com.android.systemui\n");
         try{
             Resources r=ctx.getPackageManager().getResourcesForApplication(Protocol.SYSTEM);
-            for(String id:new String[]{"wifi_signal","wifi_combo","wifi_group","wifi_inout","wifi_in","wifi_out",
-                    "mobile_signal","mobile_group","mobile_type","mobile_in","mobile_out","mobile_inout","inout_container",
-                    "mobile_type_text","mobile_type_image","mobile_roaming_text","mobile_roaming_large","data_inout",
-                    "compose_view","status_bar_dot","statusIcons","system_icons","status_bar","mobile_combo",
-                    "clock","battery","battery_icon_view","battery_charge_icon","clock_for_fake",
-                    "status_bar_end_side_container_for_fake","quick_qs_status_icons","icons","batteryRemainingIcon",
-                    "hover_system_icons_container","qs_footer_clock","oplus_qs_clock"}){
+            Set<String> filters=new TreeSet<>(LayoutReport.ids);
+            Collections.addAll(filters,"icons","hover_system_icons_container");
+            for(String id:filters){
                 int value=r.getIdentifier(id,"id",Protocol.SYSTEM);
                 log.append(id).append(value==0?"  未找到":"  0x"+Integer.toHexString(value)).append('\n');
             }
-        }catch(Exception e){log.append("资源不可用  ").append(e.getClass().getSimpleName()).append('\n');}
+        }catch(Exception e){ModuleLog.error("资源扫描",e);log.append("资源不可用  ").append(e.getClass().getSimpleName()).append('\n');}
         SortedMap<String,String> found=new TreeMap<>();
         Set<String> models=new TreeSet<>();
         int i=0;
@@ -85,9 +82,9 @@ final class Survey {
                     try(DataInputStream in=new DataInputStream(apk.getInputStream(e))){
                         byte[] bytes=new byte[(int)size];in.readFully(bytes);
                         new Dex(bytes).index(found,models);
-                    }catch(Exception ex){log.append("读取失败  ").append(ex.getClass().getSimpleName()).append('\n');}
+                    }catch(Exception ex){ModuleLog.error("DEX 扫描",ex);log.append("读取失败  ").append(ex.getClass().getSimpleName()).append('\n');}
                 }
-            }catch(IOException e){log.append("无法读取系统 APK  ").append(e.getClass().getSimpleName()).append('\n');}
+            }catch(IOException e){ModuleLog.error("APK 读取",e);log.append("无法读取系统 APK  ").append(e.getClass().getSimpleName()).append('\n');}
         }
         log.append("\n制式模型\n").append(models.isEmpty()?"无命名匹配":String.join(", ",models));
         log.append("\n\n候选类与方法 · DEX 签名\n");
@@ -117,6 +114,10 @@ final class Survey {
         }
         String type(int n){return str(u(types+n*4));}
         int rank(String name){
+            if(name.endsWith("/OplusHomeStatusBarViewModelImpl$isClockVisibleWithSeedling$1;")
+                    ||name.endsWith("/OplusHomeStatusBarViewModelImpl$seedlingIntersectsMinutesArea$1;")
+                    ||name.endsWith("/shared/ui/model/VisibilityModel;")
+                    ||name.endsWith("/StatClockSeedlingState;"))return 0;
             if(name.endsWith("/systemui/statusbar/policy/Clock;")||name.endsWith("/systemui/statusbar/widget/StatClock;")
                     ||name.endsWith("/systemui/qs/widget/OplusQSClock;")||name.endsWith("/systemui/qs/widget/SimpleQsClock;")
                     ||name.endsWith("/systemui/qs/fake/view/QsClock;")||name.endsWith("/systemui/seamless/widget/StatusBarFakeFrame;")
@@ -174,12 +175,12 @@ final class Survey {
                     ||clockMotion||k.equals("reloadstatclockdimens")||k.equals("refreshwidth")
                     ||k.equals("dispatchevents")||k.equals("getallnotifs")||k.equals("getsbn")
                     ||k.equals("updategamemodestate")||k.equals("fireconfigchanged")||k.equals("updatestate")
-                    ||k.equals("seticonvisibility")
+                    ||k.equals("seticonvisibility")||k.equals("invokesuspend")||k.equals("getvisibility")
                     ||k.equals("calculateicontranslations")||k.equals("gethiddenareas")||k.equals("getlastshouldscale")
                     ||k.equals("computeseedlinghiddenlocation")||k.equals("getxtranslation")
                     ||k.contains("signalicon")||k.contains("visible")||k.contains("iconres")||k.contains("arrow")
                     ||k.contains("inout")||k.contains("onmeasure")||k.contains("ondark")||k.contains("transx")
-                    ||k.contains("batterycharge")||k.equals("bind$updatechargingview")||k.equals("drawcontent")||k.equals("setbatteryicon")||k.equals("geticonid")
+                    ||k.contains("batterycharge")||k.equals("bind$updatechargingview")||k.equals("updatepercentintextbounds")||k.equals("drawcontent")||k.equals("setbatteryicon")||k.equals("geticonid")
                     ||k.equals("firecallbacks")||k.equals("ondraw")||k.equals("dispatchdraw")||k.equals("getslot")
                     ||k.equals("setdecorcolor")||k.equals("onlayout")||k.equals("getname")||k.equals("getslotname")))continue;
                 int proto=protos+12*h(m+2),params=u(proto+8);

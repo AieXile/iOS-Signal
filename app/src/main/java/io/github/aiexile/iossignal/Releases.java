@@ -23,8 +23,25 @@ final class Releases {
     private static Releases failure(String message){
         return new Releases(null,null,false,"",message);
     }
-    static boolean shouldCheck(boolean manual,String lastDay,LocalDate today){
-        return manual||!today.toString().equals(lastDay);
+    // Main thread only. One schedule per process, shared across Activity recreations.
+    static final class CheckSchedule {
+        private LocalDate lastAutomaticDay;
+        private boolean running,manualRequested;
+
+        boolean start(boolean manual,LocalDate today){
+            if(manual)manualRequested=true;
+            else if(today.equals(lastAutomaticDay))return false;
+            if(running)return false;
+            if(!manual)lastAutomaticDay=today;
+            running=true;
+            return true;
+        }
+        boolean running(){return running;}
+        boolean finish(){
+            boolean requested=manualRequested;
+            running=manualRequested=false;
+            return requested;
+        }
     }
     boolean shouldPrompt(String installed,String lastShown){
         return newerThan(installed)&&!version.equals(lastShown);
@@ -92,9 +109,9 @@ final class Releases {
                 if(bytes.length>512*1024)return failure("版本信息过大，请稍后再试");
                 return parse(status,new String(bytes,StandardCharsets.UTF_8));
             }
-        }catch(JSONException e){
+        }catch(JSONException e){ModuleLog.error("更新解析",e);
             return failure("无法解析 GitHub 版本信息");
-        }catch(IOException|SecurityException e){
+        }catch(IOException|SecurityException e){ModuleLog.error("检查更新",e);
             return failure("无法连接 GitHub，请检查网络后重试");
         }finally{
             if(connection!=null)connection.disconnect();

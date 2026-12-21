@@ -15,6 +15,8 @@ final class NetworkWatch {
     private volatile Handler worker;
     private ConnectivityManager cm;
     private PowerManager power;
+    private Context context;
+    private int sampledNetwork=-1;
     private volatile java.util.concurrent.Callable<Boolean> security;
     private Boolean secured;
     volatile boolean usingController;
@@ -46,13 +48,15 @@ final class NetworkWatch {
         try{
             java.util.concurrent.Callable<Boolean> state=security;
             secured=state==null?null:state.call();
-        }catch(Throwable ignored){secured=null;}
+        }catch(Throwable ignored){ModuleLog.error("VPN 控制器",ignored);secured=null;}
+        if(usingController!=(secured!=null))ModuleLog.event("VPN 来源",secured!=null?"系统控制器":"网络回调");
         usingController=secured!=null;
     }
     void start(Context context){
         if(worker!=null)return;
         Context app=context.getApplicationContext();
         if(app==null)return;
+        this.context=app;
         cm=app.getSystemService(ConnectivityManager.class);
         if(cm==null)return;
         power=app.getSystemService(PowerManager.class);
@@ -60,24 +64,36 @@ final class NetworkWatch {
         thread.start();
         worker=new Handler(thread.getLooper());
         worker.post(()->{
+            ProcessDiagnostics.exits(app);
             try{
                 NetworkRequest request=new NetworkRequest.Builder().clearCapabilities()
                     .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                     .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
                     .addTransportType(NetworkCapabilities.TRANSPORT_VPN).build();
                 cm.registerNetworkCallback(request,changes,worker);
-            }catch(RuntimeException ignored){}
+            }catch(RuntimeException ignored){ModuleLog.error("网络回调注册",ignored);}
             try{
                 IntentFilter events=new IntentFilter(Intent.ACTION_SCREEN_ON);
                 events.addAction(Intent.ACTION_USER_PRESENT);
                 events.addAction(Intent.ACTION_SCREEN_OFF);
+                events.addAction(Intent.ACTION_BATTERY_CHANGED);
                 app.registerReceiver(new BroadcastReceiver(){
                     public void onReceive(Context ctx,Intent intent){
+                        if(Intent.ACTION_BATTERY_CHANGED.equals(intent.getAction())){
+                            int level=intent.getIntExtra(BatteryManager.EXTRA_LEVEL,-1);
+                            int scale=intent.getIntExtra(BatteryManager.EXTRA_SCALE,-1);
+                            ModuleLog.event("电池","电量="+(scale>0&&level>=0?level*100/scale:"未知")+
+                                " 状态码="+intent.getIntExtra(BatteryManager.EXTRA_STATUS,-1)+
+                                " 供电类型="+intent.getIntExtra(BatteryManager.EXTRA_PLUGGED,-1));
+                            return;
+                        }
+                        ModuleLog.event("屏幕",Intent.ACTION_SCREEN_OFF.equals(intent.getAction())?"熄屏":
+                            Intent.ACTION_USER_PRESENT.equals(intent.getAction())?"解锁":"亮屏");
                         if(Intent.ACTION_SCREEN_OFF.equals(intent.getAction()))worker.removeCallbacks(repeat);
                         else {signal();schedule();}
                     }
                 },events,null,worker,Context.RECEIVER_NOT_EXPORTED);
-            }catch(RuntimeException ignored){}
+            }catch(RuntimeException ignored){ModuleLog.error("屏幕监听",ignored);}
             sample();schedule();
         });
     }
@@ -88,6 +104,7 @@ final class NetworkWatch {
         h.post(()->{
             Bundle radio=new Bundle();
             RadioStatus.read(context,radio);
+            radioEvent(radio);
             message.putExtras(radio);
             main.post(deliver);
         });
@@ -109,6 +126,11 @@ final class NetworkWatch {
         if(c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
                 &&c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))return CELL;
         return 0;
+    }
+    private static void radioEvent(Bundle radio){
+        ModuleLog.event("无线采样","飞行="+radio.getBoolean("flight")+" 主卡="+radio.getInt("level0",-1)
+            +" 副卡="+radio.getInt("level1",-1)+" 制式="+radio.getString("network","未知")
+            +" 漫游="+(radio.containsKey("roaming")?radio.getBoolean("roaming"):"未知"));
     }
     private void publish(){
         int bits=0;
@@ -140,6 +162,12 @@ final class NetworkWatch {
                 if(c!=null)now.put(n,flags(c));
             }
             matches.clear();matches.putAll(now);readSecurity();publish();
-        }catch(RuntimeException ignored){}
+            if(sampledNetwork!=last){
+                sampledNetwork=last;
+                Bundle radio=new Bundle();
+                RadioStatus.read(context,radio);
+                radioEvent(radio);
+            }
+        }catch(RuntimeException ignored){ModuleLog.error("网络采样",ignored);}
     }
 }

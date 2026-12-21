@@ -2,8 +2,32 @@ package io.github.aiexile.iossignal;
 
 final class Protocol {
     static final String APP="io.github.aiexile.iossignal", SYSTEM="com.android.systemui",
-        RESPONSE=APP+".DIAGNOSTIC", CHANNEL="assistant_status", VERSION="5.0.26";
-    static final String APPLE_RAT="apple_rat", PREVIEW=APP+".PREVIEW", SESSION="preview_session";
+        RESPONSE=APP+".DIAGNOSTIC", CHANNEL="assistant_status", VERSION="5.0.27";
+    static final String APPLE_RAT="apple_rat", APPLE_BATTERY="apple_battery", PREVIEW=APP+".PREVIEW", SESSION="preview_session";
+    static final int WEIGHT_MIN=100, WEIGHT_MAX=900, REGULAR=400;
+    static final int SUMMARY_LIMIT=12500, CLOCK_LIMIT=24000;
+    static final int MODULE_LIMIT=96000;
+    static String bounded(String text,int limit){
+        if(text.length()<=limit)return text;
+        String marker="\n（已截断）";
+        int end=limit-marker.length();
+        if(Character.isHighSurrogate(text.charAt(end-1)))end--;
+        return text.substring(0,end)+marker;
+    }
+    enum AppleFont {
+        RAT(APPLE_RAT), BATTERY(APPLE_BATTERY);
+        final String enabled, custom, weight;
+        AppleFont(String key){
+            enabled=key;
+            custom=key+"_custom_weight";
+            weight=key+"_weight";
+        }
+        // Zero selects the original system drawing path.
+        static int resolve(boolean apple,boolean custom,int value){
+            if(!apple)return 0;
+            return custom&&value>=WEIGHT_MIN&&value<=WEIGHT_MAX?value:REGULAR;
+        }
+    }
     static final String AUTO_LOCATION="clock_auto_location";
     static final String LEGACY_CLOCK_SLOTS="clock_slots", CLOCK_SLOTS="clock_slots_v2", NOTIFICATION_SIZE="notification_size";
     static final String NOTIFICATION_PERCENT="notification_percent";

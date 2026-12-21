@@ -9,16 +9,18 @@ import java.util.*;
 /** ColorOS 17 non-stacked signal. All mutable display state belongs to one host/SIM. */
 final class PlainMobile {
     private final Tuning tuning;
-    PlainMobile(Tuning tuning){this.tuning=tuning;}
+    private final StatusFonts fonts;
+    PlainMobile(Tuning tuning,StatusFonts fonts){this.tuning=tuning;this.fonts=fonts;}
     private final Map<ViewGroup,WeakReference<Row>> rows=new WeakHashMap<>();
     private final Map<TextView,String> models=new WeakHashMap<>();
     private final Set<ViewGroup> unsupported=Collections.newSetFromMap(new WeakHashMap<>());
-    private boolean hide=true,arrows=true,large,appleRat;
+    private boolean hide=true,arrows=true,large;
+    private int ratWeight;
     private KeyMark.Generation painter;
     boolean typeSeen,roamSeen,arrowSeen,largeSeen;
 
-    void settings(boolean hide,boolean arrows,boolean large,boolean appleRat){
-        this.appleRat=appleRat;
+    void settings(boolean hide,boolean arrows,boolean large,int ratWeight){
+        this.ratWeight=ratWeight;
         this.hide=hide;this.arrows=arrows;this.large=large;
         for(WeakReference<Row> ref:new ArrayList<>(rows.values())){
             Row row=ref.get();
@@ -30,6 +32,7 @@ final class PlainMobile {
     }
     void model(TextView type,String label){
         models.put(type,label);
+        ModuleLog.event("单排模型",label);
         type.invalidate();
     }
     String visibleNetwork(){
@@ -51,6 +54,7 @@ final class PlainMobile {
         View group=find(host,"mobile_group");
         if(!(group instanceof ViewGroup g)||g.getParent()!=host||!(find(g,"mobile_signal") instanceof ImageView)){
             unsupported.add(host);
+            ModuleLog.event("单排布局","缺少 mobile_group 或 mobile_signal");
             return null;
         }
         row=new Row(host,g);
@@ -161,9 +165,10 @@ final class PlainMobile {
                 mask(ready);
                 if(ready!=drawn||!next.equals(label)||color!=tint){
                     label=next;color=tint;drawn=ready;
+                    ModuleLog.event("单排绘制","制式="+next+" 绘制="+ready+" 占位="+width+" 收窄="+compact);
                     host.invalidate();
                 }
-            }catch(Throwable ignored){mask(false);drawn=false;}
+            }catch(Throwable ignored){ModuleLog.error("单排布局",ignored);mask(false);drawn=false;}
         }
         float density(){return host.getResources().getDisplayMetrics().density;}
         @Override public boolean onPreDraw(){update();return true;}
@@ -175,7 +180,8 @@ final class PlainMobile {
             if(!drawn||reserved==0||compact||host.getWidth()-group.getRight()<reserved)return;
             if(painter==null)painter=new KeyMark.Generation();
             int inset=tuning.labelInset(density());
-            painter.drawFitted(canvas,label,group.getRight()+inset,reserved-inset,host.getHeight()*.5f,density(),color,tuning.labelScale(),appleRat);
+            painter.drawFitted(canvas,label,group.getRight()+inset,reserved-inset,host.getHeight()*.5f,density(),color,tuning.labelScale(),
+                fonts.face(host,Protocol.AppleFont.RAT,ratWeight));
             largeSeen=true;
         }
     }
@@ -193,6 +199,7 @@ final class PlainMobile {
         if(!active)for(ViewGroup host:unsupported)if(host.isShown()&&host.getWidth()>0){active=true;break;}
         return active?(stacked&~(Match.TEXT|Match.LARGE|Match.ARROWS))|supported:stacked;
     }
+    String paintReport(){return painter==null?"未绘制":painter.report();}
     String report(){
         int active=0,hiddenType=0,hiddenR=0,hiddenArrow=0;
         for(WeakReference<Row> ref:rows.values()){

@@ -60,7 +60,7 @@ internal class LiveStatus(private val panel: Panel) {
             if (next.isEmpty() && channel.getString(SESSION,"") != token) return
             channel.edit().putString(SESSION,next).apply()
             token = next
-        }
+        }.onFailure { ModuleLog.error("实时预览订阅",it) }
     }
     fun start() {
         panel.registerReceiver(changes,IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply {
@@ -79,6 +79,7 @@ internal class LiveStatus(private val panel: Panel) {
                     renew = now+10000
                 }
                 val fallback = remote == null
+                ModuleLog.event("预览来源",if (fallback) "本机" else "系统界面")
                 val snapshot = withContext(Dispatchers.IO) { sample(fallback) }
                 val battery = local.getInt("battery",-1)
                 val charging = local.getBoolean("charging")
@@ -129,6 +130,6 @@ internal class LiveStatus(private val panel: Panel) {
                     caps.hasTransport(TRANSPORT_CELLULAR) && caps.hasCapability(NET_CAPABILITY_INTERNET) -> putBoolean("cell",true)
                 }
             }
-        }
+        }.onFailure { ModuleLog.error("本机网络预览",it) }
     }
 }

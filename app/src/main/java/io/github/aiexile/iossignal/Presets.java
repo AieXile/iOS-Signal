@@ -52,7 +52,7 @@ final class Presets {
                 current.read(o->prefs.getInt(o.key,o.initial));
                 settings=prefs;
             }
-        }catch(RuntimeException ignored){}
+        }catch(RuntimeException ignored){ModuleLog.error("预设配置",ignored);}
         if(settings==null)current.read(o->o.initial);
         return settings!=null;
     }
@@ -84,7 +84,7 @@ final class Presets {
             render();
             if(p.id>0)sync();
             host.toast(wasFavorite?"已取消收藏":"已收藏到「我的」");
-        }catch(JSONException e){host.toast("无法读取收藏");}
+        }catch(JSONException e){ModuleLog.error("收藏",e);host.toast("无法读取收藏");}
     }
     private void render(){
         if(host.isDestroyed())return;
@@ -102,7 +102,7 @@ final class Presets {
                     for(Preset online:feed)if(online.sameAs(p)){stars.set(i,online);break;}
                 }
             }
-        }catch(JSONException e){unreadable=true;}
+        }catch(JSONException e){ModuleLog.error("预设读取",e);unreadable=true;}
         host.catalogChanged();
     }
     boolean same(Preset p){return Build.MODEL.equalsIgnoreCase(p.model);}
@@ -141,10 +141,11 @@ final class Presets {
             for(Option o:p.values.keySet())if(current.get(o)!=p.values.get(o))editor.putInt(o.key,p.values.get(o));
             boolean size=p.values.containsKey(Option.SIZE)&&current.get(Option.SIZE)!=p.values.get(Option.SIZE);
             if(!editor.commit()){host.toast("未能保存布局，请检查 LSPosed 连接");return;}
+            ModuleLog.event("预设","应用成功 参数数="+p.values.size());
             if(p.id>0)recordUse(p);
             host.refreshPage();render();
             host.toast(size?"已应用。若字号未刷新，请完成所有调整后再重启一次系统界面。":"已应用，原布局已备份");
-        }catch(JSONException|RuntimeException e){host.toast("未能应用预设，请检查备份和 LSPosed 连接");}
+        }catch(JSONException|RuntimeException e){ModuleLog.error("应用预设",e);host.toast("未能应用预设，请检查备份和 LSPosed 连接");}
     }
     void saveLayout(String title,String author){
         if(!readSettings()){host.toast("请先连接 LSPosed");return;}
@@ -152,7 +153,7 @@ final class Presets {
     }
     void importText(String text){
         try{store(Preset.file(text));}
-        catch(JSONException e){host.toast("预设内容无效，未导入");}
+        catch(JSONException e){ModuleLog.error("预设导入",e);host.toast("预设内容无效，未导入");}
     }
     private void store(Preset p){
         try{
@@ -163,34 +164,34 @@ final class Presets {
             mine.add(0,Preset.file(json));
             if(!save(MINE,mine)){host.toast("保存失败");return;}
             tab=2;render();host.toast("已保存至「我的」");
-        }catch(JSONException e){host.toast("请检查预设名称、作者或参数");}
+        }catch(JSONException e){ModuleLog.error("预设保存",e);host.toast("请检查预设名称、作者或参数");}
     }
     void remove(Preset p){
         try{
             List<Preset> mine=items(MINE);
             mine.removeIf(p::sameAs);
             if(save(MINE,mine))render();else host.toast("删除失败");
-        }catch(JSONException e){host.toast("删除失败");}
+        }catch(JSONException e){ModuleLog.error("删除预设",e);host.toast("删除失败");}
     }
     void shareText(Preset p){
         try{
             Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain")
                 .putExtra(Intent.EXTRA_TEXT,p.json().toString());
             host.startActivity(Intent.createChooser(send,"分享预设"));
-        }catch(JSONException|ActivityNotFoundException e){host.toast("无法分享预设");}
+        }catch(JSONException|ActivityNotFoundException e){ModuleLog.error("分享预设",e);host.toast("无法分享预设");}
     }
     void open(){
         try{
             picker.launch(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("*/*"));
-        }catch(ActivityNotFoundException e){host.toast("未找到文件选择器");}
+        }catch(ActivityNotFoundException e){ModuleLog.error("选择文件",e);host.toast("未找到文件选择器");}
     }
     void export(Preset p){
         try{
             pendingFile=p.json().toString(2);
             writer.launch(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("application/json").putExtra(Intent.EXTRA_TITLE,"statusbar-"+p.model.replaceAll("[^A-Za-z0-9_-]","_")+".json"));
-        }catch(JSONException|ActivityNotFoundException e){host.toast("无法导出预设");}
+        }catch(JSONException|ActivityNotFoundException e){ModuleLog.error("导出预设",e);host.toast("无法导出预设");}
     }
     private void documentResult(int request,int result,Intent data){
         if(result!=android.app.Activity.RESULT_OK||data==null||data.getData()==null||(request!=OPEN&&request!=SAVE))return;
@@ -210,7 +211,7 @@ final class Presets {
                     }
                     host.runOnUiThread(()->host.toast("已导出 JSON 文件，可分享给其他用户"));
                 }
-            }catch(IOException|JSONException|RuntimeException e){
+            }catch(IOException|JSONException|RuntimeException e){ModuleLog.error("预设文件",e);
                 host.runOnUiThread(()->host.toast(request==OPEN?"无法导入，请选择有效的预设 JSON 文件":"导出失败"));
             }
         },"PresetFile").start();
@@ -231,7 +232,7 @@ final class Presets {
             if(original!=null)data=new JSONObject().put("action","edit").put("id",original.id).put("preset",data);
             upload(data.toString(),original==null?"已分享到社区":"已更新预设");
             return true;
-        }catch(JSONException e){host.toast("当前社区暂不支持这些参数");return false;}
+        }catch(JSONException e){ModuleLog.error("预设参数",e);host.toast("当前社区暂不支持这些参数");return false;}
     }
     private static HttpURLConnection connect()throws IOException{
         HttpURLConnection c=(HttpURLConnection)new URL(FEED).openConnection();
@@ -264,7 +265,7 @@ final class Presets {
             boolean feature=action.equals("feature");
             if(feature)data.put("featured",!p.featured);
             upload(data.toString(),feature?(p.featured?"已取消推荐":"已设为推荐"):"已删除公开预设");
-        }catch(JSONException e){host.toast("暂时无法处理");}
+        }catch(JSONException e){ModuleLog.error("预设操作",e);host.toast("暂时无法处理");}
     }
     private void recordUse(Preset p){
         new Thread(()->{
@@ -283,9 +284,9 @@ final class Presets {
                             }
                         }
                         if(!host.isDestroyed())render();
-                    }catch(JSONException ignored){}
+                    }catch(JSONException ignored){ModuleLog.error("社区响应",ignored);}
                 });
-            }catch(IOException|JSONException|RuntimeException ignored){/* Offline use still applies the layout. */}
+            }catch(IOException|JSONException|RuntimeException ignored){ModuleLog.error("使用记录",ignored);/* Offline use still applies the layout. */}
         },"PresetUse").start();
     }
     private void upload(String json,String successText){
@@ -295,6 +296,7 @@ final class Presets {
             try{
                 Reply reply=post(json,CommunityKey.get(host));
                 int status=reply.status;
+                ModuleLog.event("社区提交","HTTP "+status);
                 if(status==200||status==201){
                     ok=reply.data.optBoolean("saved")||reply.data.optBoolean("duplicate")||reply.data.has("featured");
                     if(!ok)throw new IOException();
@@ -307,7 +309,7 @@ final class Presets {
                     case 400->"请检查名称、昵称和布局参数";
                     default->"操作失败，请稍后再试";
                 };
-            }catch(Exception e){message="未能确认上传结果，请刷新社区查看";}
+            }catch(Exception e){ModuleLog.error("社区上传",e);message="未能确认上传结果，请刷新社区查看";}
             String result=message;boolean success=ok;
             host.runOnUiThread(()->{if(host.isDestroyed())return;uploading=false;host.toast(result);if(success)sync();else render();});
         },"UploadPreset").start();
@@ -331,15 +333,16 @@ final class Presets {
                 connection=connect();
                 connection.setRequestProperty("Authorization","Bearer "+key);
                 int status=connection.getResponseCode();
+                ModuleLog.event("社区加载","HTTP "+status);
                 if(status==429)failure="刷新太频繁，请稍后再试。";
                 else if(status==403)failure="当前网络无法访问社区（403）。";
                 else if(status!=200)failure="社区暂时不可用（"+status+"），请稍后刷新。";
                 else try(InputStream in=connection.getInputStream()){
                     response=Preset.feed(Preset.read(in,Preset.CATALOG_LIMIT));
                 }
-            }catch(JSONException e){
+            }catch(JSONException e){ModuleLog.error("社区解析",e);
                 failure="无法识别社区返回的预设。";
-            }catch(IOException|RuntimeException e){
+            }catch(IOException|RuntimeException e){ModuleLog.error("社区请求",e);
                 failure="无法连接社区，请检查网络后刷新。";
             }finally{if(connection!=null)connection.disconnect();}
             String result=failure;
@@ -364,7 +367,7 @@ final class Presets {
                         save(FAVORITES,stars);
                     }
                     if(!save(COMMUNITY,feed.items()))feedError="预设缓存保存失败。";
-                }catch(JSONException e){feedError="预设缓存保存失败。";}
+                }catch(JSONException e){ModuleLog.error("社区缓存",e);feedError="预设缓存保存失败。";}
                 loaded=feedError.isEmpty();render();
             });
         },"PresetCatalog").start();

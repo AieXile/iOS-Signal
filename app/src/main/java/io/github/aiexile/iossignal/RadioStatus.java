@@ -27,7 +27,7 @@ final class RadioStatus {
                     if(sim.getSubscriptionId()==SubscriptionManager.getActiveDataSubscriptionId())sims.add(0,tm);
                     else sims.add(tm);
                 }
-            }catch(RuntimeException ignored){}
+            }catch(RuntimeException ignored){ModuleLog.error("卡槽读取",ignored);}
             if(sims.isEmpty()){
                 if(phone.getSimState()==TelephonyManager.SIM_STATE_ABSENT&&phone.getSimState(0)==TelephonyManager.SIM_STATE_ABSENT
                         &&(phone.getActiveModemCount()==1||phone.getSimState(1)==TelephonyManager.SIM_STATE_ABSENT)){
@@ -41,16 +41,16 @@ final class RadioStatus {
                 try{
                     SignalStrength strength=sim.getSignalStrength();
                     if(strength!=null)data.putInt("level"+i,strength.getLevel());
-                }catch(RuntimeException ignored){}
+                }catch(RuntimeException ignored){ModuleLog.error("信号等级",ignored);}
                 try{
                     ServiceState state=sim.getServiceState();
                     if(state!=null&&state.getState()!=ServiceState.STATE_IN_SERVICE&&sim.getDataState()!=TelephonyManager.DATA_CONNECTED)
                         data.putInt("level"+i,-2);
-                }catch(RuntimeException ignored){}
+                }catch(RuntimeException ignored){ModuleLog.error("服务状态",ignored);}
             }
             TelephonyManager primary=sims.get(0);
-            try{data.putBoolean("roaming",primary.isNetworkRoaming());}catch(RuntimeException ignored){}
-            try{data.putInt("traffic",primary.getDataActivity());}catch(RuntimeException ignored){}
+            try{data.putBoolean("roaming",primary.isNetworkRoaming());}catch(RuntimeException ignored){ModuleLog.error("漫游采样",ignored);}
+            try{data.putInt("traffic",primary.getDataActivity());}catch(RuntimeException ignored){ModuleLog.error("数据活动",ignored);}
             try{
                 String label=switch(primary.getDataNetworkType()){
                     case TelephonyManager.NETWORK_TYPE_LTE -> "4G";
@@ -58,7 +58,7 @@ final class RadioStatus {
                     default -> "";
                 };
                 if(!label.isEmpty())data.putString("network",label);
-            }catch(RuntimeException ignored){}
-        }catch(RuntimeException ignored){}
+            }catch(RuntimeException ignored){ModuleLog.error("制式采样",ignored);}
+        }catch(RuntimeException ignored){ModuleLog.error("无线状态",ignored);}
     }
 }

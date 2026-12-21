@@ -23,7 +23,7 @@ final class ClockGlyph extends Drawable {
         read(icons,Symbol.BELL,R.raw.clock_silent,42,1,64,70);
         read(icons,Symbol.HEADSET,R.raw.clock_headphones,45,0,58,59);
         try{vibration=icons.getDrawable(R.drawable.clock_vibrate,null).getConstantState();}
-        catch(android.content.res.Resources.NotFoundException ignored){}
+        catch(android.content.res.Resources.NotFoundException ignored){ModuleLog.error("振动图标",ignored);}
     }
     static Drawable badge(Symbol symbol){
         if(symbol==Symbol.VIBRATE&&vibration!=null)return vibration.newDrawable().mutate();
@@ -33,7 +33,7 @@ final class ClockGlyph extends Drawable {
         try(java.io.InputStream stream=icons.openRawResource(id)){
             Bitmap original=BitmapFactory.decodeStream(stream);
             if(original!=null)masks.put(symbol,Bitmap.createBitmap(original,x,y,w,h).extractAlpha());
-        }catch(java.io.IOException|RuntimeException ignored){}
+        }catch(java.io.IOException|RuntimeException ignored){ModuleLog.error("时钟图形",ignored);}
     }
     static boolean available(Symbol symbol){
         return switch(symbol){

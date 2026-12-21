@@ -5,55 +5,65 @@ final class KeyMark {
     static final class Generation {
         private final Paint main=new Paint(Paint.ANTI_ALIAS_FLAG), small=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Rect bounds=new Rect();
-        private static final class Apple {
-            static final Path FOUR=RatGlyphs.four(), FIVE=RatGlyphs.five(), G=RatGlyphs.g(),
-                A=RatGlyphs.a(), PLUS=RatGlyphs.plus();
+        private RatGlyphs marks;
+        private Typeface lastFace;
+        private float fitted;
+        private long drawnAt;
+        String report(){
+            if(drawnAt==0)return "未绘制";
+            return "上次绘制距今="+(android.os.SystemClock.elapsedRealtime()-drawnAt)+"ms 横向适配="+fitted+
+                (lastFace==null?" 系统文字 "+LayoutReport.paint(main)+" 后缀 "+LayoutReport.paint(small):
+                    " 字形路径 "+LayoutReport.face(lastFace)+" 字号="+main.getTextSize());
         }
         Generation(){
             main.setTypeface(Typeface.create(Typeface.DEFAULT,500,false));
             small.setTypeface(Typeface.create(Typeface.DEFAULT,650,false));
             small.setTextScaleX(.90f);
         }
-        private void glyph(Canvas c,Path p,float left,float bottom,float scale,float height){
+        private void glyph(Canvas c,RatGlyphs.Glyph glyph,float left,float bottom,float scale){
             int saved=c.save();
-            c.translate(left,bottom-height*scale);
+            c.translate(left,bottom-glyph.height()*scale);
             c.scale(scale,scale);
-            c.drawPath(p,main);
+            c.drawPath(glyph.path(),main);
             c.restoreToCount(saved);
         }
         void drawFitted(Canvas c,String label,float start,float width,float centerY,float d,int color,
-                        float scale,boolean apple){
+                        float scale,Typeface face){
             if(label.length()<2)return;
+            boolean apple=face!=null;
+            if(apple&&(marks==null||marks.face!=face))marks=new RatGlyphs(face);
             float em=13.1f*d*scale;
             main.setColor(color);small.setColor(color);
             main.setTextSize(em);small.setTextSize(.72f*em);
             main.getTextBounds(label,0,2,bounds);
-            float height=apple?.741f*em:bounds.height();
-            float unit=height/1518f, bottom=centerY+height*.5f;
-            boolean four=label.charAt(0)=='4';
-            float digit=(four?1203:1098)*unit;
-            float pair=apple?digit+.06f*em+1345*unit:main.measureText(label,0,2);
+            float unit=em/RatGlyphs.EM;
+            float height=apple?marks.g.height()*unit:bounds.height(), bottom=centerY+height*.5f;
+            RatGlyphs.Glyph digit=apple?(label.charAt(0)=='4'?marks.four:marks.five):null;
+            float pair=apple?(digit.width()+marks.g.width())*unit+.06f*em:main.measureText(label,0,2);
             char suffix=label.length()==3?label.charAt(2):0;
             float side=.70f*height;
             float gap=.045f*em;
-            float extra=suffix=='A'?(apple?1381*side/1443:small.measureText("A")):
-                suffix=='+'?(apple?1141*side/1106:side):0;
+            float extra=suffix=='A'?(apple?marks.a.width()*side/marks.a.height():small.measureText("A")):
+                suffix=='+'?(apple?marks.plus.width()*side/marks.plus.height():side):0;
             float left=start+4.1f*d;
             float sx=Math.min(1f,(width-4.1f*d-.4f*d*scale)/(pair+(extra==0?0:gap+extra)));
             if(!(sx>0))return;
+            fitted=sx;
+            lastFace=face;
+            drawnAt=android.os.SystemClock.elapsedRealtime();
             int save=c.save();
             try{
                 c.scale(sx,1,left,centerY);
                 if(apple){
-                    glyph(c,four?Apple.FOUR:Apple.FIVE,left,bottom,unit,four?1443:1481);
-                    glyph(c,Apple.G,left+digit+.06f*em,bottom,unit,1518);
+                    glyph(c,digit,left,bottom,unit);
+                    glyph(c,marks.g,left+digit.width()*unit+.06f*em,bottom,unit);
                 }else c.drawText(label,0,2,left,bottom-bounds.bottom,main);
                 float x=left+pair+gap;
                 if(suffix=='A'){
-                    if(apple)glyph(c,Apple.A,x,bottom,side/1443,1443);
+                    if(apple)glyph(c,marks.a,x,bottom,side/marks.a.height());
                     else c.drawText("A",x,bottom,small);
                 }else if(suffix=='+'){
-                    if(apple)glyph(c,Apple.PLUS,x,bottom,side/1106,1106);
+                    if(apple)glyph(c,marks.plus,x,bottom,side/marks.plus.height());
                     else{
                         float inset=side*.36f;
                         c.drawRect(x+inset,bottom-side,x+side-inset,bottom,small);

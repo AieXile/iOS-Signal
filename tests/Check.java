@@ -250,10 +250,91 @@ public class Check {
         }
         System.out.println("65536 one-icon selections, sound migration, focus, location, recorder, capsules and notification size passed");
     }
+    private static void moduleDiagnostics()throws Exception{
+        ModuleLog log=new ModuleLog();
+        log.record(1,"网络","cell");
+        log.record(2,"电池","charging");
+        log.record(3,"网络","cell");
+        log.record(4,"网络","wifi");
+        String report=log.snapshot();
+        if(report.indexOf("cell")!=report.lastIndexOf("cell")||report.indexOf("cell")<0
+                ||report.indexOf("wifi")<report.indexOf("charging"))throw new AssertionError("event sequence");
+        Exception cause=new IllegalStateException("PRIVATE_TOKEN");
+        Exception outer=new IOException("PRIVATE_URL",cause);
+        outer.addSuppressed(new SecurityException("PRIVATE_NOTIFICATION"));
+        cause.initCause(outer);
+        for(int i=0;i<100;i++)log.failure(10+i,"test",outer);
+        report=log.snapshot();
+        if(report.contains("PRIVATE")||!report.contains("Caused by: java.lang.IllegalStateException")
+            ||!report.contains("Suppressed: java.lang.SecurityException")||!report.contains("循环引用")
+            ||!report.contains("×100")||!report.contains("Check.moduleDiagnostics"))throw new AssertionError(report);
+        StackTraceElement[] frames=new StackTraceElement[1200];
+        Arrays.fill(frames,new StackTraceElement("Demo","method","Demo.java",12));
+        Exception big=new Exception("PRIVATE");
+        big.setStackTrace(frames);
+        if(!ModuleLog.trace(big).contains("已截断")||ModuleLog.trace(big).length()>ModuleLog.TRACE)
+            throw new AssertionError("stack limit");
+        for(int i=0;i<20;i++)log.failure(i,"stage"+i,big);
+        Thread[] writers=new Thread[4];
+        for(int n=0;n<writers.length;n++){
+            int index=n;
+            writers[n]=new Thread(()->{
+                for(int i=0;i<400;i++)log.record(i,"worker"+index,i+"x".repeat(400));
+            });
+            writers[n].start();
+        }
+        for(Thread t:writers)t.join();
+        report=log.snapshot();
+        if(report.lines().filter(s->s.contains("worker")).count()!=ModuleLog.EVENTS
+            ||!report.contains("stage19")||report.contains("stage0 ·")||!report.contains("堆栈已省略")
+            ||report.length()+30000>Protocol.MODULE_LIMIT)throw new AssertionError("diagnostic budgets "+report.length());
+        log.reset();
+        if(log.snapshot().contains("stage")||log.snapshot().contains("worker"))throw new AssertionError("clear");
+        System.out.println("Module logs: ordering, concurrency, privacy, stacks, cause cycles, limits and clearing passed");
+    }
+    private static void clockHistory(){
+        ClockHistory h=new ClockHistory();
+        h.add(10,ClockHistory.Source.MODEL,"INVISIBLE");
+        h.add(20,ClockHistory.Source.VIEW,"hidden");
+        h.add(30,ClockHistory.Source.MODEL,"INVISIBLE");
+        h.add(40,ClockHistory.Source.VIEW,"restored");
+        String events=h.report(50);
+        if(!events.contains("-40ms MODEL INVISIBLE")||events.contains("-20ms")||
+            events.indexOf("hidden")<0||events.indexOf("hidden")>=events.indexOf("restored"))
+            throw new AssertionError(events);
+        for(int i=0;i<ClockHistory.LIMIT;i++)h.add(60+i,ClockHistory.Source.AREA,i+"x".repeat(500));
+        events=h.report(500);
+        if(!events.contains("已淘汰 3")||!events.contains("上次 MODEL")||!events.contains("上次 VIEW")
+            ||events.contains("x".repeat(221))||events.length()+8000>Protocol.CLOCK_LIMIT)throw new AssertionError("history bound");
+        ClockHistory simultaneous=new ClockHistory();
+        simultaneous.add(10,ClockHistory.Source.MODEL,"decision");
+        for(int i=0;i<ClockHistory.LIMIT;i++)simultaneous.add(10,ClockHistory.Source.AREA,"area"+i);
+        if(!simultaneous.report(20).contains("上次 MODEL"))throw new AssertionError("same timestamp eviction");
+        String limit=Protocol.bounded("a".repeat(13)+"😀"+"x".repeat(100),20);
+        if(limit.length()>20||!limit.endsWith("（已截断）")||limit.contains("\ud83d")||
+            !Protocol.bounded("ok",20).equals("ok"))throw new AssertionError("diagnostic truncation");
+        System.out.println("Clock history ordering, deduplication, eviction and response limits passed");
+    }
     public static void main(String[] args)throws Exception{
+        moduleDiagnostics();
+        clockHistory();
         clockIcons();
         inlineCharge();
         tuning();
+        for(int weight:new int[]{-1,0,99,100,325,400,760,900,901,1000}){
+            int expected=weight>=100&&weight<=900?weight:400;
+            if(Protocol.AppleFont.resolve(false,true,weight)!=0
+                    ||Protocol.AppleFont.resolve(false,false,weight)!=0
+                    ||Protocol.AppleFont.resolve(true,false,weight)!=400
+                    ||Protocol.AppleFont.resolve(true,true,weight)!=expected)
+                throw new AssertionError("Apple font weight "+weight);
+        }
+        Set<String> keys=new HashSet<>();
+        for(var font:Protocol.AppleFont.values()){
+            keys.add(font.enabled);keys.add(font.custom);keys.add(font.weight);
+        }
+        if(keys.size()!=6)throw new AssertionError("Shared Apple font preferences");
+        System.out.println("Independent Apple font switches, defaults and weight bounds passed");
         matching();
         for(String[] s:new String[][]{{"5G","5G"},{"5G +","5G+"},{"5G-A","5GA"},{"LTE+","4G+"},{"4G","4G"},
                 {"5G R",""},{"R",""},{"Unknown",""},{"",""},{null,""}}){
@@ -320,6 +401,8 @@ public class Check {
         String text=String.join("\n",names.values());
         compose(text);
         for(String[] shape:new String[][]{
+            {"/HorizontalBatteryContentDrawable; extends","updatePercentInTextBounds()V"},
+            {"/HorizontalBatteryContentDrawable; extends","drawContent(Landroid/graphics/Canvas;Landroid/graphics/RectF;)V"},
             {"/statusbar/policy/Clock; extends","<init>(Landroid/content/Context;Landroid/util/AttributeSet;I)V"},
             {"/statusbar/policy/Clock; extends","getSmallTime()Ljava/lang/CharSequence;"},
             {"/StatClock; extends","Lcom/android/systemui/statusbar/policy/Clock;"},
@@ -339,6 +422,10 @@ public class Check {
             {"/seamless/widget/StatusBarFakeFrame; extends","dispatchDraw(Landroid/graphics/Canvas;)V"},
             {"/StatClock; extends","getTransXForCoord()F"},
             {"/StatClock; extends","onDraw(Landroid/graphics/Canvas;)V"},
+            {"/OplusHomeStatusBarViewModelImpl$isClockVisibleWithSeedling$1; extends","invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;"},
+            {"/OplusHomeStatusBarViewModelImpl$seedlingIntersectsMinutesArea$1; extends","invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;"},
+            {"/shared/ui/model/VisibilityModel; extends","getVisibility()I"},
+            {"/StatClockSeedlingState; extends","getHiddenAreas()Ljava/util/ArrayList;"},
             {"/phone/ui/StatusBarIconControllerImpl; extends","setIconVisibility(Ljava/lang/String;Z)V"},
             {"/NotificationIconContainer; extends","onMeasure(II)V"},
             {"/NotificationIconContainer; extends","onDraw(Landroid/graphics/Canvas;)V"},

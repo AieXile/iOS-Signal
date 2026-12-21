@@ -103,6 +103,7 @@ internal class Details : Screen() {
     private var stamp by mutableStateOf("")
     private var busy by mutableStateOf(false)
     private var exportText: String? = null
+    private var exportStamp = 0L
     private var zip = false
     private val export = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val text = exportText ?: return@registerForActivityResult
@@ -116,7 +117,10 @@ internal class Details : Screen() {
                     if (pack) Survey.archive(this,text,it) else it.write(text.toByteArray())
                 }
                 "已导出报告"
-            } catch (_: Exception) { "导出失败，请检查系统文件权限或改用 TXT" }
+            } catch (e: Exception) {
+                ModuleLog.error("导出报告",e)
+                "导出失败，请检查系统文件权限或改用 TXT"
+            }
             runOnUiThread { toast(message) }
         },"ReportExport").start()
     }
@@ -124,7 +128,12 @@ internal class Details : Screen() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         enableEdgeToEdge()
-        exportText = state?.getString("export")
+        // Keep large reports out of the activity state Binder transaction.
+        exportStamp = state?.getLong("exportStamp") ?: 0L
+        if (exportStamp != 0L && exportStamp == local.getLong("last",0L)) {
+            refreshPage()
+            exportText = report
+        } else if (exportStamp != 0L) toast("报告已变更，请重新导出")
         zip = state?.getBoolean("zip") ?: false
         autoCheck = autoEnabled()
         feedback = if (autoCheck) "正在检查运行状态…" else "已关闭自动检查"
@@ -141,6 +150,7 @@ internal class Details : Screen() {
                         }
                         Column(Modifier.padding(start = 16.dp,end = 16.dp,bottom = 16.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Action("立即收集",Modifier.fillMaxWidth(),true) { probe(MANUAL) }
+                            Note("出现问题后请尽快收集，再导出 TXT。重启系统界面会清空该进程的运行事件。")
                             Label(feedback,14,if (warning) colors.warn else colors.accent)
                         }
                     }
@@ -157,9 +167,14 @@ internal class Details : Screen() {
                                     getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("适配报告",report))
                                     toast("已复制报告")
                                 }
-                                Action("清除",Modifier.weight(1f),enabled = report.isNotEmpty()) {
-                                    confirm("清除本地报告？","已导出的文件不受影响。","确认清除") {
-                                        local.edit().remove("report").remove("stamp").remove("survey").remove("result").remove("last").apply()
+                                Action("清除",Modifier.weight(1f),enabled = true) {
+                                    confirm("清除本地报告和事件？","同时清除应用崩溃样本，并请求清空系统界面模块的内存记录。已导出文件和系统退出记录不受影响。","确认清除") {
+                                        local.edit().remove("report").remove("stamp").remove("survey").remove("result").remove("last").remove("appCrash").apply()
+                                        ModuleLog.clear()
+                                        runCatching {
+                                            val channel = requireNotNull(service).getRemotePreferences(Protocol.CHANNEL)
+                                            channel.edit().putString("clearLogs",java.util.UUID.randomUUID().toString()).apply()
+                                        }.onFailure { toast("本地已清除，未能通知系统界面") }
                                         refreshPage()
                                     }
                                 }
@@ -167,8 +182,15 @@ internal class Details : Screen() {
                             Action("导出完整适配包 · ZIP",Modifier.fillMaxWidth(),enabled = ready) {
                                 confirm("导出完整适配包？","包含诊断报告及当前机型的系统界面 APK（${Survey.size(this@Details)}）。仅在开发者需要排查混淆或布局差异时使用。请确认有权分享，文件不会自动发送。","选择保存位置") { save(true) }
                             }
-                            Note("报告仅保存在本机，不自动上传。包含设备和系统版本、框架、设置及网络状态，不含网络名称、IP、设备序列号或其他应用日志。")
-                            SelectionContainer { Label(report.ifEmpty { "点击「立即收集」可生成并查看报告。" },13) }
+                            Note("报告仅保存在本机，不自动上传。包含设备、框架、设置、网络状态、布局与字体、近期事件、异常堆栈和进程退出原因。不会采集通知正文、网络名称、IP 或设备序列号。")
+                            if (report.isEmpty()) Note("点击「立即收集」可生成并查看报告。")
+                        }
+                    }
+                }
+                items(sections) { part ->
+                    GlassCard {
+                        Column(Modifier.padding(16.dp)) {
+                            SelectionContainer { Label(part,13) }
                         }
                     }
                 }
@@ -182,25 +204,33 @@ internal class Details : Screen() {
         feedback = result
         refreshPage()
     }
+    private var sections by mutableStateOf<List<String>>(emptyList())
     override fun refreshPage() {
         val value = local.getString("report","").orEmpty()
         busy = value.isNotEmpty() && !local.contains("survey")
         stamp = if (value.isEmpty()) "尚无报告" else local.getString("stamp","").orEmpty() + if (busy) "  ·  扫描接口中…" else ""
-        report = if (value.isEmpty()) "" else value+"\n\n"+local.getString("survey","")
+        val next = if (value.isEmpty()) "" else value+"\n\n"+local.getString("survey","")
+        if (report != next) {
+            report = next
+            sections = next.split("\n\n").filter { it.isNotBlank() }.flatMap { block ->
+                block.lines().chunked(24).map { it.joinToString("\n") }
+            }
+        }
     }
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString("export",exportText)
+        if (exportText != null) outState.putLong("exportStamp",exportStamp)
         outState.putBoolean("zip",zip)
     }
     private fun save(pack: Boolean) {
         exportText = report
+        exportStamp = local.getLong("last",0L)
         zip = pack
         try {
             export.launch(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(android.content.Intent.CATEGORY_OPENABLE)
                 .setType(if (zip) "application/zip" else "text/plain")
                 .putExtra(android.content.Intent.EXTRA_TITLE,"iOS-27-StatusBar-"+System.currentTimeMillis()+if (zip) ".zip" else ".txt"))
-        } catch (_: android.content.ActivityNotFoundException) { toast("未找到文件选择器，请使用复制") }
+        } catch (e: android.content.ActivityNotFoundException) { ModuleLog.error("打开导出器",e); toast("未找到文件选择器，请使用复制") }
     }
 }

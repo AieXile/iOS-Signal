@@ -40,6 +40,13 @@ class CheckStyle {
         return result;
     }
 
+    // Release builds shorten ZIP paths. Resolve the compiled entry by resource name.
+    private static String filePath(Map<String,String> resources,String name)throws IOException{
+        var file=Pattern.compile("\\(file\\) (\\S+).*").matcher(resources.getOrDefault(name,""));
+        require(file.matches(),"Missing packaged file for "+name);
+        return file.group(1);
+    }
+
     private static String xmlTree(String aapt2, String apk, String resource) throws Exception {
         var file = Pattern.compile("\\(file\\) (\\S+) type=XML").matcher(resource);
         require(file.matches(), "Expected an XML resource in " + apk + ": " + resource);
@@ -49,6 +56,30 @@ class CheckStyle {
 
     private static void require(boolean condition, String message) throws IOException {
         if (!condition) throw new IOException(message);
+    }
+
+    private static java.awt.Font variableFont(ZipFile app,String path,String text)throws Exception{
+        var entry=app.getEntry(path);
+        require(entry!=null,"Missing font "+path);
+        byte[] bytes;
+        try(var stream=app.getInputStream(entry)){bytes=stream.readAllBytes();}
+        var font=java.awt.Font.createFont(java.awt.Font.TRUETYPE_FONT,new java.io.ByteArrayInputStream(bytes));
+        require(font.canDisplayUpTo(text)==-1,"Incomplete font "+path);
+        // A static subset renders normally at 400 but silently ignores the slider.
+        var data=java.nio.ByteBuffer.wrap(bytes);
+        int fvar=0;
+        boolean variations=false;
+        for(int i=0;i<data.getShort(4);i++){
+            int pos=12+16*i;
+            if(data.getInt(pos)==0x66766172)fvar=data.getInt(pos+8); // fvar
+            if(data.getInt(pos)==0x67766172)variations=true; // gvar
+        }
+        require(fvar!=0&&variations&&data.getShort(fvar+8)==1,"Expected one variation axis in "+path);
+        int axis=fvar+data.getShort(fvar+4);
+        require(data.getInt(axis)==0x77676874 && data.getInt(axis+4)<=100*65536
+                && data.getInt(axis+8)==400*65536 && data.getInt(axis+12)>=900*65536,
+                "Unexpected wght range in "+path);
+        return font;
     }
 
     public static void main(String[] args) throws Exception {
@@ -77,8 +108,16 @@ class CheckStyle {
                 && vibration.contains("m -2.5 16") && vibration.contains("m 6.88 -10.43")
                 && vibration.contains("m -17.5 0"), "Missing phone, home indicator or vibration waves");
         try (var app = new ZipFile(Path.of(apk).toFile())) {
+            variableFont(app,filePath(all,"font/network_marks"),"45GA+");
+            var face=variableFont(app,filePath(all,"font/battery_digits"),"0123456789%").deriveFont(32f);
+            var context=new java.awt.font.FontRenderContext(null,true,true);
+            var glyphs=face.createGlyphVector(context,"0123456789");
+            for(int i=1;i<10;i++)
+                require(glyphs.getGlyphMetrics(i).getAdvance()==glyphs.getGlyphMetrics(0).getAdvance(),
+                        "Battery digits should have equal advances");
+            System.out.println("Verified variable network marks and tabular battery digits (100-900)");
             for(String icon:new String[]{"alarm","headphones","location","moon","silent"}){
-                String path="res/raw/clock_"+icon+".png";
+                String path=filePath(all,"raw/clock_"+icon);
                 require(app.getEntry(path)!=null,"Missing clock artwork "+path);
                 try(var stream=app.getInputStream(app.getEntry(path))){
                     var img=javax.imageio.ImageIO.read(stream);
@@ -94,6 +133,8 @@ class CheckStyle {
         var names = all.keySet().stream().filter(name -> style.matcher(name).matches()).sorted().toList();
         if (!args[2].isEmpty()) {
             var host = resources(aapt2, args[2]);
+            for (String id : new String[]{"battery_icon_view","battery_charge_icon","battery_percentage_view"})
+                require(host.containsKey("id/"+id), "Missing SystemUI battery view: "+id);
             for (String name : names) require(host.containsKey(name), "Missing in SystemUI: " + name);
             System.out.println(names.size() + " SystemUI resource names matched");
         }

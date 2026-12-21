@@ -21,8 +21,8 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
     private static WeakReference<Screen> active=new WeakReference<>(null);
     private static boolean attached;
     private static final XposedServiceHelper.OnServiceListener sink=new XposedServiceHelper.OnServiceListener(){
-        public void onServiceBind(XposedService s){service=s;notifyScreen();}
-        public void onServiceDied(XposedService s){if(service==s){service=null;matched=-1;}notifyScreen();}
+        public void onServiceBind(XposedService s){service=s;ModuleLog.event("框架","已连接");notifyScreen();}
+        public void onServiceDied(XposedService s){if(service==s){service=null;matched=-1;ModuleLog.event("框架","连接中断");}notifyScreen();}
         private void notifyScreen(){
             Screen a=active.get();
             if(a!=null)a.main.post(()->{if(a.visible){a.refreshPage();a.scheduleCheck();}});
@@ -60,7 +60,7 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
                     result=proc.exitValue()==0?"系统界面已重启":"未能确认系统界面已启动";
                 }
                 else if(proc.exitValue()==2||proc.exitValue()==3)result="未找到唯一的系统界面进程，已取消";
-            }catch(Exception ignored){}
+            }catch(Exception ignored){ModuleLog.error("重启系统界面",ignored);}
             String note=result;
             main.post(()->{rootBusy=false;if(visible){toast(note);scheduleCheck();}});
         },"ScopeRestart").start();
@@ -70,7 +70,14 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
             try{
                 if(pending.isEmpty()||!pending.equals(i.getStringExtra("probe")))return;
                 String summary=i.getStringExtra("summary");
-                if(summary==null||summary.length()>12500)return;
+                if(summary==null||summary.length()>Protocol.SUMMARY_LIMIT)return;
+                String clock=i.getStringExtra("clockDetails");
+                if(clock!=null&&!clock.isEmpty()&&clock.length()<=Protocol.CLOCK_LIMIT)
+                    summary+="\n\n"+clock;
+                String module=i.getStringExtra("moduleDetails");
+                if(module!=null&&!module.isEmpty()&&module.length()<=Protocol.MODULE_LIMIT)
+                    summary+="\n\n"+module;
+                else if(mode==MANUAL)summary+="\n\n未收到全模块诊断，请确认系统界面已加载新版模块。";
                 pending="";main.removeCallbacks(timeout);
                 boolean version=Protocol.VERSION.equals(i.getStringExtra("version"));
                 matched=version?i.getIntExtra("features",0)&Match.ALL:-1;
@@ -81,7 +88,7 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
                 String result=version?Match.status(matched):"系统界面仍在运行旧版本";
                 if(version&&!i.getBooleanExtra("styleOk",false))result+=" · "+styleStatus;
                 finishProbe(ok,result,summary);
-            }catch(Throwable error){failed("无法读取模块响应");}
+            }catch(Throwable error){ModuleLog.error("接收诊断",error);failed("无法读取模块响应");}
         }
     };
     private void failed(String why){
@@ -104,12 +111,13 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
             if(s==null){failed("框架服务未连接，请确认模块已启用");return;}
             if(!s.getScope().contains(Protocol.SYSTEM)){failed("作用域缺少系统界面");return;}
             pending=UUID.randomUUID().toString();
-            main.postDelayed(timeout,2700);
+            main.postDelayed(timeout,purpose==MANUAL?5000:2700);
             s.getRemotePreferences(Protocol.CHANNEL).edit().putBoolean("manual",purpose==MANUAL).putString("probe",pending).apply();
-        }catch(Throwable e){failed("框架通信失败 · "+e.getClass().getSimpleName());}
+        }catch(Throwable e){ModuleLog.error("诊断通道",e);failed("框架通信失败 · "+e.getClass().getSimpleName());}
     }
     private void finishProbe(boolean ok,String result,String details){
         int task=mode;mode=AUTO;pending="";main.removeCallbacks(timeout);
+        ModuleLog.event("适配检查",(task==MANUAL?"手动 ":"自动 ")+result);
         if(task==MANUAL||(!ok&&autoEnabled()&&(local.getString("report","").isEmpty()
                 ||!result.equals(local.getString("result",""))||System.currentTimeMillis()-local.getLong("last",0)>120000))){
             String time=new SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.CHINA).format(new Date());
@@ -132,13 +140,13 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
         try{
             XposedService s=service;
             return s==null?"未连接":s.getFrameworkName()+" "+s.getFrameworkVersion()+" ("+s.getFrameworkVersionCode()+") · API "+s.getApiVersion();
-        }catch(Throwable e){return "版本不可用";}
+        }catch(Throwable e){ModuleLog.error("框架版本",e);return "版本不可用";}
     }
     String systemVersion(){
         try{
             android.content.pm.PackageInfo p=getPackageManager().getPackageInfo(Protocol.SYSTEM,0);
             return p.versionName+" ("+p.getLongVersionCode()+")";
-        }catch(Exception e){return "无法读取";}
+        }catch(Exception e){ModuleLog.error("系统界面版本",e);return "无法读取";}
     }
     String device(){return DeviceNames.current();}
     String androidVersion(){return "Android "+Build.VERSION.RELEASE+" · API "+Build.VERSION.SDK_INT;}
@@ -154,10 +162,18 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
             SharedPreferences p=s.getRemotePreferences("icons");
             Tuning tuning=new Tuning();
             tuning.read(o->p.getInt(o.key,o.initial));
+            int slots=Protocol.ClockSlot.selection(p.getInt(Protocol.CLOCK_SLOTS,-1),p.getInt(Protocol.LEGACY_CLOCK_SLOTS,0));
+            StringJoiner badges=new StringJoiner("、");
+            for(Protocol.ClockSlot slot:Protocol.ClockSlot.values())if((slot.bit&slots)!=0)badges.add(slot.glyph.title);
             return "系统界面  "+scope+"\n内置图标="+p.getBoolean("style",true)+"\n小字隐藏="+p.getBoolean("hide",true)+"  制式大字="+p.getBoolean("large",true)
                 +"\n箭头隐藏="+p.getBoolean("arrows",true)+"  VPN 合并="+p.getBoolean("merge",true)
-                +"\n充电图标="+(p.getBoolean("inside",false)?"内置":"外置")+"\n布局  "+tuning.summary();
-        }catch(Throwable e){return "读取失败 · "+e.getClass().getSimpleName();}
+                +"\n制式苹果字体="+p.getBoolean(Protocol.APPLE_RAT,false)+"  电池苹果字体="+p.getBoolean(Protocol.APPLE_BATTERY,false)
+                +"\n充电图标="+(p.getBoolean("inside",false)?"内置":"外置")+"\n布局  "+tuning.summary()
+                +"\n时钟后图标="+badges.setEmptyValue("关闭")+"  定位自动补位="+p.getBoolean(Protocol.AUTO_LOCATION,true)
+                +"  空闲图标="+Protocol.Symbol.custom(p.getString(Protocol.CUSTOM,"NONE")).title
+                +"\n专注联动="+p.getBoolean(Protocol.FOCUS,false)+"  胶囊="+p.getBoolean(Protocol.CAPSULES,false)
+                +"  图标动画="+p.getBoolean(Protocol.ANIMATE,true)+"  隐藏通知图标="+p.getBoolean(Protocol.HIDE_APPS,false);
+        }catch(Throwable e){ModuleLog.error("读取设置",e);return "读取失败 · "+e.getClass().getSimpleName();}
     }
     void confirm(String title,String message,String button,Runnable run){
         dialogs.confirm(title,message,button,run,null);
@@ -167,25 +183,18 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
         confirm("重启系统界面？","使用 Root 重启系统界面，状态栏、导航栏和锁屏会短暂刷新。频繁重启可能触发 LSPosed 安全模式，建议全部调整完成后再重启。","重启系统界面",this::rootRestart);
     }
     void diagnostics(){startActivity(new Intent(this,Details.class));}
-    static boolean checkingRelease;
-    private static boolean manualRelease;
+    static final Releases.CheckSchedule releaseChecks=new Releases.CheckSchedule();
     void refreshUpdate(){}
     void checkRelease(boolean manual){
-        LocalDate today=LocalDate.now();
-        if(!Releases.shouldCheck(manual,local.getString("releaseDay",""),today))return;
-        if(manual){
-            manualRelease=true;
-            toast("正在检查 GitHub 最新版本…");
-        }
-        if(checkingRelease)return;
-        checkingRelease=true;
+        if(manual)toast("正在检查 GitHub 最新版本…");
+        if(!releaseChecks.start(manual,LocalDate.now()))return;
+        ModuleLog.event("更新检查",manual?"手动":"自动");
         SharedPreferences prefs=local;
-        prefs.edit().putString("releaseDay",today.toString()).apply();
         new Thread(()->{
             Releases result=Releases.latest();
             new Handler(Looper.getMainLooper()).post(()->{
-                boolean requested=manualRelease;
-                checkingRelease=manualRelease=false;
+                ModuleLog.event("更新检查",result.error==null?"获取成功":"获取失败");
+                boolean requested=releaseChecks.finish();
                 // Save even if the user left the app. A failed check keeps the previous update.
                 if(result.error==null){
                     boolean newer=result.newerThan(Protocol.VERSION);
@@ -222,7 +231,7 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
                         builder.linkResolver((view,link)->openReleaseLink(link));
                     }
                 }).build().setMarkdown(notes,result.notes);
-        }catch(RuntimeException malformed){
+        }catch(RuntimeException malformed){ModuleLog.error("更新说明",malformed);
             notes.setText(result.notes);
         }
         dialogs.confirm("发现新版本 v"+result.version,
@@ -237,7 +246,7 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
             return;
         }
         try{startActivity(new Intent(Intent.ACTION_VIEW,uri));}
-        catch(ActivityNotFoundException|SecurityException e){toast("无法打开链接，请检查浏览器设置");}
+        catch(ActivityNotFoundException|SecurityException e){ModuleLog.error("更新链接",e);toast("无法打开链接，请检查浏览器设置");}
     }
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     @Override protected void onCreate(Bundle state){
@@ -247,10 +256,15 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
         night=(getResources().getConfiguration().uiMode&48)==32;
         appearance=new Appearance(local,night);
         getWindow().getDecorView().setFilterTouchesWhenObscured(true);
-        if(!attached){attached=true;XposedServiceHelper.registerListener(sink);}
+        if(!attached){
+            attached=true;
+            ProcessDiagnostics.app(local);
+            XposedServiceHelper.registerListener(sink);
+        }
     }
     @Override protected void onResume(){
         super.onResume();visible=true;active=new WeakReference<>(this);
+        ModuleLog.event("前台页面",getClass().getSimpleName());
         registerReceiver(receiver,new IntentFilter(Protocol.RESPONSE),Context.RECEIVER_EXPORTED);
         refreshPage();scheduleCheck();
     }

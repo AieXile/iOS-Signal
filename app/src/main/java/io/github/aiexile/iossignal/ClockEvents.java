@@ -47,13 +47,13 @@ final class ClockEvents {
                     try{
                         boolean value=audio.getRingerMode()==android.media.AudioManager.RINGER_MODE_VIBRATE;
                         if(vibration!=value){vibration=value;changed.run();}
-                    }catch(RuntimeException ignored){}
+                    }catch(RuntimeException ignored){ModuleLog.error("声音状态",ignored);}
                 }
             };
             app.registerReceiver(sound,new android.content.IntentFilter(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION),
                 Context.RECEIVER_NOT_EXPORTED);
             sound.onReceive(app,null);
-        }catch(RuntimeException ignored){}
+        }catch(RuntimeException ignored){ModuleLog.error("声音监听",ignored);}
         ContentObserver observer=new ContentObserver(new Handler(Looper.getMainLooper())){
             @Override public void onChange(boolean self){
                 update(()->recorderState=Settings.System.getInt(resolver,"recorder_status",-1));
@@ -62,7 +62,7 @@ final class ClockEvents {
         try{
             resolver.registerContentObserver(Settings.System.getUriFor("recorder_status"),false,observer);
             observer.onChange(false);
-        }catch(RuntimeException ignored){}
+        }catch(RuntimeException ignored){ModuleLog.error("录屏监听",ignored);}
     }
     Activity activity(){
         return capsules?Activity.choose(recording||Activity.recorder(recorderState,recordNotice),call,navigation):Activity.NONE;
@@ -78,7 +78,7 @@ final class ClockEvents {
             Symbol previous=focus();
             action.run();
             if(before!=activity()||modes&&previous!=focus())changed.run();
-        }catch(RuntimeException ignored){}
+        }catch(RuntimeException ignored){ModuleLog.error("录屏状态",ignored);}
     }
 
     void installRecording(XposedInterface module,ClassLoader cl)throws Exception{
@@ -99,7 +99,7 @@ final class ClockEvents {
             try{
                 boolean on=flag.getBoolean(chain.getThisObject());
                 update(()->game=on);
-            }catch(IllegalAccessException|RuntimeException ignored){}
+            }catch(IllegalAccessException|RuntimeException ignored){ModuleLog.error("游戏模式",ignored);}
             return result;
         });
     }
@@ -123,7 +123,7 @@ final class ClockEvents {
                 }
                 Symbol current=next;
                 update(()->zen=current);
-            }catch(ReflectiveOperationException|RuntimeException ignored){}
+            }catch(ReflectiveOperationException|RuntimeException ignored){ModuleLog.error("专注模式",ignored);}
             return result;
         });
     }
@@ -162,7 +162,7 @@ final class ClockEvents {
                 car|="com.oplus.smartdrive".equals(pkg)||"com.realme.smartdrive".equals(pkg)
                     ||"com.coloros.smartdrive".equals(pkg);
             }
-        }catch(ReflectiveOperationException|RuntimeException ignored){return;}
+        }catch(ReflectiveOperationException|RuntimeException ignored){ModuleLog.error("通知状态",ignored);return;}
         recordNotice=red;call=green;navigation=blue;driving=car;
     }
 }

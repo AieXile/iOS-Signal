@@ -15,6 +15,7 @@ import static io.github.aiexile.iossignal.Tuning.Option.*;
 
 /** The status bar Clock's padding and text size are in dp, including on ColorOS. */
 final class StatusClock {
+    final ClockDiagnostics diagnostics=new ClockDiagnostics();
     private final WeakHashMap<TextView,Original> clocks=new WeakHashMap<>();
     private final Tuning tuning;
     private Method refreshWidth,headerWidth;
@@ -40,17 +41,20 @@ final class StatusClock {
     void installCapsule(XposedInterface module,ClassLoader loader)throws Exception{
         Class<?> type=Match.owner(loader,"com.oplus.systemui.statusbar.widget.StatClock");
         Method shift=Match.instance(type,true,"getTransXForCoord",float.class);
+        diagnostics.trackShift(shift);
         Method draw=Match.instance(type,true,"onDraw",void.class,Canvas.class);
         digits.setColor(Color.WHITE);
         digits.setBlendMode(BlendMode.SRC_ATOP);
         module.hook(draw).intercept(chain->{
             TextView clock=(TextView)chain.getThisObject();
+            Original observed=clocks.get(clock);
+            if(observed!=null)observed.lastDraw=android.os.SystemClock.elapsedRealtime();
             int pad=inset(clock);
             if(pad<=0||clock.getLayout()==null)return chain.proceed();
             Canvas canvas=(Canvas)chain.getArg(0);
             float x;
             try{x=clock.getPaddingLeft()+(float)shift.invoke(clock);}
-            catch(ReflectiveOperationException|RuntimeException ignored){return chain.proceed();}
+            catch(ReflectiveOperationException|RuntimeException ignored){ModuleLog.error("时钟胶囊绘制",ignored);return chain.proceed();}
             float end=x+clock.getPaint().measureText(clock.getText().toString());
             float h=Math.min(clock.getHeight(),clock.getTextSize()*1.32f);
             float cy=(clock.getHeight()+clock.getPaddingTop()-clock.getPaddingBottom())*.5f;
@@ -111,7 +115,7 @@ final class StatusClock {
                 field.setAccessible(true);
                 return field;
             }
-        }catch(ReflectiveOperationException|RuntimeException ignored){}
+        }catch(ReflectiveOperationException|RuntimeException ignored){ModuleLog.error("时钟间距接口",ignored);}
         return null;
     }
     private void scoped(XposedInterface module,Method method){scoped(module,method,false);}
@@ -119,7 +123,7 @@ final class StatusClock {
         module.hook(method).intercept(chain->{
             TextView clock=(TextView)chain.getThisObject();
             if(Looper.myLooper()!=Looper.getMainLooper())return chain.proceed();
-            if(measure&&(tuning.customClock()||hasBadge(clock)||inset(clock)>0))try{apply(clock);}catch(RuntimeException ignored){}
+            if(measure&&(tuning.customClock()||hasBadge(clock)||inset(clock)>0))try{apply(clock);}catch(RuntimeException ignored){ModuleLog.error("时钟测量",ignored);}
             if(tuning.get(SIZE)==0)return chain.proceed();
             Resources previous=measuring;
             try{
@@ -144,13 +148,29 @@ final class StatusClock {
                 .append(" px  可见=").append(v.isShown());
         return out.toString();
     }
+    String details(){
+        StringBuilder out=new StringBuilder("时钟现场 · px · 胶囊=").append(capsuleColor!=0);
+        for(var entry:clocks.entrySet()){
+            TextView clock=entry.getKey();
+            Original saved=entry.getValue();
+            if(clock==null||!clock.isAttachedToWindow())continue;
+            try{
+                out.append(diagnostics.snapshot(clock,saved.id,saved.badgeWidth,saved.lastDraw));
+            }catch(RuntimeException e){diagnostics.error("现场",e);}
+            if(out.length()>6000){out.append("\n其余时钟省略");break;}
+        }
+        return out.append('\n').append(diagnostics.report()).toString();
+    }
     void watch(TextView clock){
         if(clock.getId()==View.NO_ID)return;
         String id=clock.getResources().getResourceEntryName(clock.getId());
         boolean qs=header!=null&&header.isInstance(clock);
         if(!"clock".equals(id)&&!(qs&&("qs_footer_clock".equals(id)||"oplus_qs_clock".equals(id))))return;
         if(clocks.containsKey(clock))return;
-        clocks.put(clock,new Original("qs_footer_clock".equals(id)));
+        Original saved=new Original("qs_footer_clock".equals(id));
+        clocks.put(clock,saved);
+        try{saved.id=diagnostics.observe(clock,!qs&&"clock".equals(id));}
+        catch(RuntimeException e){diagnostics.error("监听",e);}
         // Let the StatClock subclass finish setting its own defaults first.
         clock.post(()->apply(clock));
     }
@@ -180,6 +200,8 @@ final class StatusClock {
         final boolean systemDimensions;
         Original(boolean systemDimensions){this.systemDimensions=systemDimensions;}
         int originalEnd,appliedEnd,badgeWidth;
+        int id;
+        long lastDraw;
         boolean endChanged;
         // StatClock adds paddingStart itself. The QS subclasses only add mPaddingEnd.
         boolean syncEnd(TextView view,Field field,boolean qs,boolean left,boolean right){
@@ -193,7 +215,7 @@ final class StatusClock {
                 if(current==appliedEnd)return false;
                 field.setInt(view,appliedEnd);
                 return true;
-            }catch(IllegalAccessException ignored){return false;}
+            }catch(IllegalAccessException ignored){ModuleLog.error("时钟间距",ignored);return false;}
         }
         final int[] edges=new int[4];
         final boolean[] changed=new boolean[4];
@@ -248,7 +270,7 @@ final class StatusClock {
             }
         }
         if(changed||oldSize!=clock.getTextSize()){
-            if(colorClock)try{width.invoke(clock);}catch(ReflectiveOperationException ignored){}
+            if(colorClock)try{width.invoke(clock);}catch(ReflectiveOperationException ignored){ModuleLog.error("时钟宽度",ignored);}
             clock.requestLayout();
             clock.invalidate();
         }

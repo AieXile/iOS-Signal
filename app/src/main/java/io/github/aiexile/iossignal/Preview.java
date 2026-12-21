@@ -8,7 +8,12 @@ import static io.github.aiexile.iossignal.Tuning.Option.*;
 final class Preview extends View {
     private android.os.Bundle state=new android.os.Bundle();
     private final java.util.List<Drawable> right=new java.util.ArrayList<>(),apps=new java.util.ArrayList<>();
-    boolean appleRat;
+    private Typeface marks,digits;
+    void fonts(StatusFonts fonts,int ratWeight,int batteryWeight){
+        marks=fonts.face(this,Protocol.AppleFont.RAT,ratWeight);
+        digits=fonts.face(this,Protocol.AppleFont.BATTERY,batteryWeight);
+    }
+    private final Paint outsidePaint=new Paint(Paint.ANTI_ALIAS_FLAG);
     Tuning model;
     boolean inside,large,hide,merge,arrows,editing;
     boolean builtIn=true,notifications;
@@ -132,7 +137,7 @@ final class Preview extends View {
             c.drawRoundRect(1,-7,28,7,2,2,paint);
             c.drawRect(28,-3,30,3,paint);
             paint.setColor(((Screen)getContext()).night?Color.BLACK:Color.WHITE);
-            paint.setTextSize(11);paint.setTypeface(Typeface.DEFAULT_BOLD);
+            paint.setTextSize(11);paint.setTypeface(digits!=null?digits:Typeface.DEFAULT_BOLD);
             c.drawText(number,(inlineCharge()&&charging?11:14)-paint.measureText(number)/2,4,paint);
             if(flash!=null){
                 flash.setTint(inlineCharge()?paint.getColor():foreground());
@@ -145,7 +150,7 @@ final class Preview extends View {
         int clip=c.save();c.clipRect(0,-8,29.4f*percent/100f,8);
         body.setTint(charging?0xff12b644:((Screen)getContext()).night?0xff405477:0xff353941);ChargeMark.draw(c,body,14.7f,0,16);
         c.restoreToCount(clip);
-        paint.setColor(Color.WHITE);paint.setTextSize(12.4f);paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setColor(Color.WHITE);paint.setTextSize(12.4f);paint.setTypeface(digits!=null?digits:Typeface.DEFAULT_BOLD);
         if(flash!=null)flash.setTint(Color.WHITE);
         if(!inlineCharge()||!bolt.inline(c,batteryRect,number,paint,flash)){
             c.drawText(number,13.25f-paint.measureText(number)/2,4.4f,paint);
@@ -186,7 +191,16 @@ final class Preview extends View {
         float wifiLeft=end+(end>0?5+model.dp(SIGNAL_WIFI):0);
         if(showWifi)end=wifiLeft+22*wire;
         float batteryLeft=end+(end>0?6+model.afterBattery(showWifi,big,1):0);
-        float icons=(battery>=0?batteryLeft+(!inlineCharge()&&charging?44:29.4f)*power:end)
+        float batteryWidth=!inlineCharge()&&charging?44:29.4f;
+        String outside=state.getBoolean("percentOut")?battery+"%":"";
+        float percentX=batteryWidth+3;
+        if(!outside.isEmpty()){
+            outsidePaint.setTextSize(12);
+            outsidePaint.setColor(foreground());
+            outsidePaint.setTypeface(digits!=null?digits:Typeface.DEFAULT);
+            batteryWidth=percentX+outsidePaint.measureText(outside);
+        }
+        float icons=(battery>=0?batteryLeft+batteryWidth*power:end)
             +right.size()*16+(vpn&&!combined?16:0);
         float appSide=notificationScale>0?Math.min(30,size*notificationScale):12;
         float badgeWidth=badge==null?0:size+2;
@@ -248,11 +262,12 @@ final class Preview extends View {
             paint.setTypeface(Typeface.DEFAULT_BOLD);
             paint.setTextSize(6f);c.drawText(traffic,hasBars?21.6f:0,6,paint);
         }
-        if(big)generation.drawFitted(c,gen,barsWidth+labelGap,label-labelGap,0,1,foreground(),model.labelScale(),appleRat);
+        if(big)generation.drawFitted(c,gen,barsWidth+labelGap,label-labelGap,0,1,foreground(),model.labelScale(),marks);
         c.restoreToCount(save);
         if(battery>=0){
             save=c.save();c.translate(batteryLeft,0);c.scale(power,power);
             battery(c,battery,charging);
+            if(!outside.isEmpty())c.drawText(outside,percentX,4.3f,outsidePaint);
             c.restoreToCount(save);
         }
         if(showWifi){

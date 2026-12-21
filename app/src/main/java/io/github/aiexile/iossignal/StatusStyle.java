@@ -21,7 +21,9 @@ final class StatusStyle {
     private int total;
     private volatile boolean active;
     private volatile String error="";
-    private record Entry(int local,String name){}
+    private record Entry(int local,String name,AtomicInteger replacements){
+        Entry(int local,String name){this(local,name,new AtomicInteger());}
+    }
 
     StatusStyle(XposedInterface module){this.module=module;}
 
@@ -76,8 +78,8 @@ final class StatusStyle {
             attribute("getLayoutDimension",int.class,int.class);
             attribute("getLayoutDimension",int.class,String.class);
             active=true;
-        }catch(Throwable failure){error=Match.reason(failure);}
-        finally{Log.i(TAG,summary());}
+        }catch(Throwable failure){ModuleLog.error("图标资源初始化",failure);error=Match.reason(failure);}
+        finally{ModuleLog.event("内置图标",summary());Log.i(TAG,summary());}
     }
 
     private void index(Resources host,Class<?> fields,String type,String prefix)throws Exception{
@@ -146,7 +148,10 @@ final class StatusStyle {
             case "getText","getString" -> icons.getString(local);
             default -> null;
         };
-        if(value!=null)hits.incrementAndGet();
+        if(value!=null){
+            e.replacements().incrementAndGet();
+            if(hits.incrementAndGet()==1)ModuleLog.event("资源替换","首次命中 "+method);
+        }
         return value;
     }
 
@@ -156,7 +161,7 @@ final class StatusStyle {
                 int density=method.equals("getDrawableForDensity")?(int)chain.getArg(1):0;
                 Object value=replacement((Resources)chain.getThisObject(),(int)chain.getArg(0),method,density);
                 if(value!=null)return value;
-            }catch(Throwable failure){error=Match.reason(failure);}
+            }catch(Throwable failure){ModuleLog.error("资源替换",failure);error=Match.reason(failure);}
             return chain.proceed();
         });
     }
@@ -170,7 +175,7 @@ final class StatusStyle {
                     Object value=replacement(a.getResources(),id,method,0);
                     if(value!=null)return value;
                 }
-            }catch(Throwable failure){error=Match.reason(failure);}
+            }catch(Throwable failure){ModuleLog.error("布局资源替换",failure);error=Match.reason(failure);}
             return chain.proceed();
         });
     }
@@ -179,6 +184,16 @@ final class StatusStyle {
     String summary(){
         if(!active)return error.isEmpty()?"等待系统界面初始化":"内置图标未加载 · "+error;
         return "图标资源匹配 "+entries.size()+"/"+total+(error.isEmpty()?"":" · 部分读取失败");
+    }
+    String usage(){
+        if(!active)return summary();
+        StringBuilder out=new StringBuilder("资源替换次数 · 当前进程累计，仅列已命中");
+        for(int i=0;i<entries.size();i++){
+            Entry entry=entries.valueAt(i);
+            int count=entry.replacements().get();
+            if(count!=0)out.append('\n').append(entry.name().substring(Protocol.SYSTEM.length()+1)).append(" ×").append(count);
+        }
+        return out.toString();
     }
     String report(){
         return summary()+"  替换次数="+hits.get()+(active&&!error.isEmpty()?"  "+error:"");

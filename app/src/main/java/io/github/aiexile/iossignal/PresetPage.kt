@@ -57,7 +57,7 @@ internal fun LazyListScope.presetItems(panel: Panel, scroll: LazyListState) {
     when (tab) {
         0 -> {
             val featured = data.feed.filter { it.featured }
-            if (featured.isNotEmpty()) hint("轻触预览切换 Wi-Fi 和 5G，应用前自动备份当前布局。")
+            if (featured.isNotEmpty()) hint("预览跟随本机当前状态。应用前会自动备份布局，可在「我的」中恢复。")
             else if (data.fetching) hint("正在获取推荐预设…")
             else if (data.feedError.isEmpty()) hint("暂无推荐预设，可以去「社区」看看。")
             if (data.feedError.isNotEmpty()) item { Action("推荐暂未刷新，点击重试", Modifier.fillMaxWidth(),enabled = idle) { data.sync() } }
@@ -88,7 +88,7 @@ internal fun LazyListScope.presetItems(panel: Panel, scroll: LazyListState) {
                     Action("导入预设",Modifier.weight(1f)) { panel.importOptions() }
                 }
             }
-            hint("预设包含时钟、图标大小、间距和边距。保存和导入都不会自动上传。")
+            hint("预设只保存布局参数，不改变字体开关。保存和导入不会自动上传。")
             section("我的发布",data.feed.filter { it.mine },COMMUNITY)
             section("我的收藏 · ${data.stars.size}",data.stars,FAVORITES)
             if (data.mine.isEmpty() && data.stars.isEmpty()) hint("还没有保存或收藏的预设。")
@@ -197,7 +197,8 @@ private fun Panel.saveLayout() {
 
 private fun Panel.publish(p: Preset, original: Preset?) {
     val modern = catalog.modern
-    if (!catalog.ratSupported && p.values[Tuning.Option.RAT] != 100) return toast("请刷新社区后再上传 4G / 5G 大小")
+    val count = p.values.keys.count { (modern || !it.isIconMargin) && (catalog.ratSupported && modern || it != Tuning.Option.RAT) }
+    if (!catalog.ratSupported && (p.values[Tuning.Option.RAT] ?: 100) != 100) return toast("请刷新社区后再上传 4G / 5G 大小")
     if (!modern && p.values.any { it.key.isIconMargin && it.value != 0 }) return toast("当前社区还不支持右侧图标边距，请先导出文件分享")
     dialogs.show {
         var name by remember { mutableStateOf(original?.name.orEmpty()) }
@@ -211,8 +212,8 @@ private fun Panel.publish(p: Preset, original: Preset?) {
             StatusPreview(p.merged(tuning))
             Field("方案名称（可选）",name,24) { name = it }
             if (modern) Field("公开昵称（留空匿名）",author,24) { author = it }
-            Note("${p.market} · ${p.system}\n${p.dpi} dpi · ${if (catalog.ratSupported) p.values.size else if (modern) 18 else 14} 项布局参数")
-            Note(if (modern) "机型代号、布局和填写的昵称将公开，请勿填写个人信息。" else "当前社区仅支持匿名上传，将公开机型代号和布局。")
+            Note("${DeviceNames.display(p.model,p.market)} · ${p.system}\n${p.dpi} dpi · $count 项布局参数")
+            Note(if (modern) "方案名称、昵称、机型、系统版本、显示密度和布局参数将公开，请勿填写个人信息。" else "匿名上传会公开方案名称、机型、系统版本、显示密度和布局参数。")
             if (modern) Note(if (original?.featured == true) "更新后将取消推荐，需重新审核。" else "仅本机可编辑或删除。卸载或清除应用数据会失去管理权限。")
         }
     }

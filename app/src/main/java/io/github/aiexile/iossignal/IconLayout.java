@@ -166,6 +166,7 @@ final class IconLayout {
             if(next==margin||!(container.getLayoutParams() instanceof LinearLayout.LayoutParams lp))return;
             lp.setMarginStart(lp.getMarginStart()-margin+next);
             margin=next;
+            ModuleLog.event("图标布局","起始预留="+margin+"px");
             container.setLayoutParams(lp);
         }
         void place(View view,float scale,float offset){
@@ -231,7 +232,7 @@ final class IconLayout {
                     if(e.getValue().frame!=frame){e.getValue().update(e.getKey(),1,0);it.remove();}
                 }
                 reserve(Math.round(offset+Math.max(0,-dx)));
-            }catch(Throwable error){stop();}
+            }catch(Throwable error){ModuleLog.error("图标容器布局",error);stop();}
             return true;
         }
     }

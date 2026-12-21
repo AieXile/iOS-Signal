@@ -27,15 +27,20 @@ import kotlinx.coroutines.launch
 private val titles = listOf("大小位置", "图标内容显示", "机型预设", "关于")
 private val labels = listOf("布局", "图标", "预设", "关于")
 private val icons = listOf(Art.Adjust, Art.Icons, Art.Phone, Art.Info)
-private val features = mapOf("inside" to Match.BATTERY, "hide" to Match.TEXT, "large" to Match.LARGE,
+private val features = mapOf("inside" to Match.BATTERY, APPLE_BATTERY to Match.BATTERY,
+    APPLE_RAT to Match.LARGE, "hide" to Match.TEXT, "large" to Match.LARGE,
     "arrows" to Match.ARROWS, "merge" to Match.VPN)
-private val defaults = mapOf(APPLE_RAT to false, "style" to true, "inside" to false, "hide" to true, "large" to true,
+private val defaults = mapOf(AppleFont.RAT.custom to false, AppleFont.BATTERY.custom to false,
+    APPLE_RAT to false, APPLE_BATTERY to false, "style" to true, "inside" to false, "hide" to true, "large" to true,
     "arrows" to true, "merge" to true, AUTO_LOCATION to true, GLYPHS to true, ANIMATE to true,
     FOCUS to false, CAPSULES to false, HIDE_APPS to false, NOTIFICATION_SIZE to false)
 
 
 internal class Panel : Screen() {
     private val live = LiveStatus(this)
+    private val fonts = StatusFonts(null)
+    private var weights by mutableStateOf(AppleFont.entries.associateWith { REGULAR })
+    private val liveWeights = mutableStateMapOf<AppleFont,Int>()
     private var livePercent by mutableStateOf<Int?>(null)
     private var settings: SharedPreferences? = null
     var connected by mutableStateOf(false)
@@ -112,7 +117,7 @@ internal class Panel : Screen() {
 
     override fun refreshUpdate() {
         update = Releases.cachedUpdate(local.getString("releaseUrl", null), VERSION, local.getString("releaseNotes",""))
-        update?.let { if (!checkingRelease && it.shouldPrompt(VERSION,local.getString("releaseShown",""))) showRelease(it) }
+        update?.let { if (!releaseChecks.running() && it.shouldPrompt(VERSION,local.getString("releaseShown",""))) showRelease(it) }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -131,6 +136,9 @@ internal class Panel : Screen() {
             tuning = Tuning().apply { read { p?.getInt(it.key,it.initial) ?: it.initial } }
             available = matched
             flags = defaults.mapValues { (key, initial) -> supported(key) && (p?.getBoolean(key, initial) ?: initial) }
+            weights = AppleFont.entries.associateWith { font ->
+                AppleFont.resolve(true,true,p?.getInt(font.weight,REGULAR) ?: REGULAR)
+            }
             mask = ClockSlot.selection(p?.getInt(CLOCK_SLOTS,-1) ?: -1,p?.getInt(LEGACY_CLOCK_SLOTS,0) ?: 0)
             custom = Protocol.Symbol.custom(p?.getString(CUSTOM,"NONE"))
             percent = notificationPercent(p?.getInt(NOTIFICATION_PERCENT,NOTIFICATION_DEFAULT) ?: NOTIFICATION_DEFAULT)
@@ -148,7 +156,8 @@ internal class Panel : Screen() {
                 !textReached -> "接口匹配 5/5 · 暂未检测到制式绘制"
                 else -> Match.status(matched)
             }
-        } catch (_: RuntimeException) {
+        } catch (e: RuntimeException) {
+            ModuleLog.error("读取面板",e)
             settings = null
             connected = false
             status = "请检查 LSPosed 服务"
@@ -169,9 +178,11 @@ internal class Panel : Screen() {
             val p = settings ?: error("Disconnected")
             if (service?.scope?.contains(SYSTEM) != true) error("No scope")
             p.edit().apply(edit).apply()
+            ModuleLog.event("设置","写入成功")
             refreshPage()
             return true
-        } catch (_: RuntimeException) {
+        } catch (e: RuntimeException) {
+            ModuleLog.error("保存设置",e)
             toast("未保存，请检查 LSPosed 连接")
             refreshPage()
             return false
@@ -190,7 +201,7 @@ internal class Panel : Screen() {
             v.merge = flags.getValue("merge")
             v.arrows = flags.getValue("arrows")
             v.large = flags.getValue("large")
-            v.appleRat = flags.getValue(APPLE_RAT)
+            v.fonts(fonts,weight(AppleFont.RAT),weight(AppleFont.BATTERY))
             v.hide = flags.getValue("hide")
             val slots = mask or if (flags.getValue(AUTO_LOCATION)) ClockSlot.LOCATION.bit else 0
             v.update(live.state,slots,custom,flags.getValue(FOCUS),flags.getValue(CAPSULES),
@@ -256,6 +267,41 @@ internal class Panel : Screen() {
         }
     }
 
+    private fun weight(font: AppleFont) = AppleFont.resolve(flags.getValue(font.enabled),
+        flags.getValue(font.custom), liveWeights[font] ?: weights.getValue(font))
+
+    @Composable
+    private fun WeightControl(font: AppleFont, title: String) {
+        if (!flags.getValue(font.enabled)) return
+        Divider()
+        Toggle(font.custom,if (font == AppleFont.RAT) "自定义 4G / 5G 字重" else "自定义电量字重","关闭时使用 SF Pro 常规体（400）")
+        if (!flags.getValue(font.custom)) return
+        val number = weight(font)
+        DisposableEffect(font) { onDispose { liveWeights.remove(font) } }
+        fun commit(value: Int) {
+            liveWeights.remove(font)
+            if (connected) save { putInt(font.weight,value) }
+            else weights = weights + (font to value)
+        }
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 14.dp)) {
+            AdjustSlider("${title}字重",number.toString(),number,WEIGHT_MIN,WEIGHT_MAX,1,
+                { liveWeights[font] = it }, { commit(liveWeights[font] ?: number) })
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // A fixed sample remains visible even on Wi-Fi or with percentages hidden.
+                val sample = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+                val ink = colors.ink.toArgb()
+                Canvas(Modifier.weight(1f).height(42.dp)) {
+                    sample.color = ink
+                    sample.typeface = fonts.face(window.decorView,font,number)
+                    sample.textSize = 19.dp.toPx()
+                    val text = if (font == AppleFont.RAT) "4G+  5G" else "85%  100%"
+                    drawIntoCanvas { it.nativeCanvas.drawText(text,0f,center.y-(sample.ascent()+sample.descent())/2,sample) }
+                }
+                Action("恢复默认",Modifier.width(112.dp)) { commit(REGULAR) }
+            }
+        }
+    }
+
     private fun LazyListScope.iconItems() {
         item {
             GlassCard {
@@ -308,11 +354,15 @@ internal class Panel : Screen() {
             GlassCard {
                 Toggle("inside","电池内显示闪电","需使用横向电池，并将百分比设为电池内显示")
                 Divider()
+                Toggle(APPLE_BATTERY,"电池苹果字体","电池内外的电量百分比使用 SF Pro")
+                WeightControl(AppleFont.BATTERY,"电量")
+                Divider()
                 Toggle("hide","隐藏信号角标","隐藏单卡和双卡的制式小字及漫游 R")
                 Divider()
                 Toggle("large","大号网络制式","仅使用移动数据时显示 4G、5G 等制式")
                 Divider()
-                Toggle(APPLE_RAT,"4G / 5G 苹果字体","开启使用 SF Pro，关闭跟随系统字体",flags.getValue("large"))
+                Toggle(APPLE_RAT,"4G / 5G 苹果字体","大号网络制式使用 SF Pro",flags.getValue("large"))
+                if (flags.getValue("large")) WeightControl(AppleFont.RAT,"4G / 5G")
                 Divider()
                 Toggle("arrows","隐藏流量箭头","隐藏移动数据的收发指示")
                 Divider()

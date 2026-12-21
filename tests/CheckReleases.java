@@ -11,10 +11,21 @@ public class CheckReleases {
     }
     public static void main(String[] args)throws Exception{
         LocalDate today=LocalDate.of(2026,12,31);
-        check(Releases.shouldCheck(false,"",today),"first visit");
-        check(!Releases.shouldCheck(false,today.toString(),today),"same day");
-        check(Releases.shouldCheck(true,today.toString(),today),"manual check on same day");
-        check(Releases.shouldCheck(false,today.toString(),today.plusDays(1)),"next local day");
+        var checks=new Releases.CheckSchedule();
+        check(checks.start(false,today)&&checks.running(),"cold start");
+        check(!checks.start(false,today),"no duplicate during launch");
+        check(!checks.start(true,today)&&checks.finish(),"manual request joins running check");
+        check(!checks.running()&&!checks.start(false,today),"same process resume or rotation");
+        check(checks.start(true,today)&&checks.finish(),"manual check on same day");
+        check(!checks.start(false,today),"manual check does not reset automatic schedule");
+        checks=new Releases.CheckSchedule();
+        check(checks.start(false,today)&&!checks.finish(),"same-day cold restart");
+        check(!checks.start(false,today),"warm resume after restart");
+        LocalDate tomorrow=today.plusDays(1);
+        check(checks.start(false,tomorrow)&&!checks.finish(),"first resume next local day");
+        check(!checks.start(false,tomorrow),"once on day without cold start");
+        check(checks.start(true,tomorrow)&&checks.finish(),"manual remains available");
+        System.out.println("Cold starts, warm resumes, day rollover and manual checks passed");
         String web="https://github.com/AieXile/iOS-Signal/releases/";
         JSONObject data=new JSONObject().put("tag_name","v4.10");
         Releases release=Releases.parse(200,data.toString());
