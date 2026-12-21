@@ -122,11 +122,16 @@ final class Survey {
                     ||name.endsWith("/systemui/qs/fake/view/QsClock;")||name.endsWith("/systemui/seamless/widget/StatusBarFakeFrame;")
                     ||name.endsWith("/systemui/separate/OplusSimpleQSFakeController;")
                     ||name.endsWith("/systemui/qs/fake/OplusQSFakeStatusController;")
+                    ||name.endsWith("/systemui/plugins/qs/seamless/SeparateQSFakeStatusController;")
+                    ||name.endsWith("/systemui/plugins/qs/seamless/SeparateQSFakeStatusController$qsPanelExpandFractionListener$1;")
                     ||name.endsWith("/systemui/statusbar/StatusIconDisplayable;"))return 0;
             if(name.endsWith("/OplusStatusBarMobileViewBinder$Os17Binding;"))return 0;
             if(name.contains("$")||!name.contains("systemui"))return 9;
             String k=name.substring(name.lastIndexOf('/')+1);
             if(k.equals("OplusSeedlingCardController;")||k.equals("HiddenIconDispatcher;")
+                ||k.equals("GameModeObserver;")||k.equals("RecordingController;")||k.equals("ZenModeControllerImpl;")
+                ||k.equals("StatusBarIconControllerImpl;")
+                ||k.equals("NotificationIconContainer;")||k.equals("NotifCollection;")||k.equals("NotificationEntry;")
                 ||k.equals("ILocationCalculatorKt;")||k.equals("ViewState;"))return 0;
             if(k.equals("StatBatteryMeterView;")||k.equals("HorizontalBatteryContentDrawable;")||k.equals("ChargeIcon;")||k.equals("BatteryViewBinder;")
                 ||k.equals("StatusBarIconView;")||k.equals("StatIconView;")||k.equals("SecurityControllerImpl;")
@@ -159,6 +164,7 @@ final class Survey {
                 String name=str(u(m+4));
                 boolean clockCtor=name.equals("<init>")&&keys.get(h(m)).endsWith("/statusbar/policy/Clock;");
                 boolean clockMotion=name.equals("access$updateFakeToStatusBarTranslation")||name.equals("updateElementTranslation")
+                    ||name.equals("updateLeftAreaState")||name.equals("onFractionChanged")
                     ||name.equals("updateQSClockScale")||name.equals("updateFakeClockScale")||name.equals("access$updateClockScale");
                 if((name.contains("$")&&!name.equals("bind$updateChargingView")&&!clockMotion)||name.startsWith("<")&&!clockCtor)continue;
                 String k=name.toLowerCase(Locale.ROOT);
@@ -166,6 +172,9 @@ final class Survey {
                     ||k.equals("calculateminutestextwidth")||k.equals("reloaddimens")||k.equals("onconfigurationchanged")
                     ||k.equals("onfinishinflate")||k.equals("bindrealview")||k.equals("getmview")||k.equals("updateminwidth")
                     ||clockMotion||k.equals("reloadstatclockdimens")||k.equals("refreshwidth")
+                    ||k.equals("dispatchevents")||k.equals("getallnotifs")||k.equals("getsbn")
+                    ||k.equals("updategamemodestate")||k.equals("fireconfigchanged")||k.equals("updatestate")
+                    ||k.equals("seticonvisibility")
                     ||k.equals("calculateicontranslations")||k.equals("gethiddenareas")||k.equals("getlastshouldscale")
                     ||k.equals("computeseedlinghiddenlocation")||k.equals("getxtranslation")
                     ||k.contains("signalicon")||k.contains("visible")||k.contains("iconres")||k.contains("arrow")

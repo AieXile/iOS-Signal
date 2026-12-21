@@ -75,6 +75,28 @@ public class Check {
     private static void tuning(){
         Tuning t=new Tuning();
         if(t.customClock()||t.customIcons()||t.labelInset(3.5f)!=0||t.scale(SIGNAL)!=1)throw new AssertionError("default layout");
+        for(int all:new int[]{70,100,130})for(int signal:new int[]{70,100,130}){
+            t.set(ALL,all);t.set(SIGNAL,signal);
+            int prior=0;
+            for(int size:new int[]{70,100,130}){
+                t.set(RAT,size);
+                if(Math.abs(t.scale(SIGNAL)*t.labelScale()-all*size/10000f)>.0001f)
+                    throw new AssertionError("independent RAT scale");
+                int width=t.labelWidth("5G+",3.5f);
+                if(width<=prior||width<=t.labelWidth("4G",3.5f))throw new AssertionError("RAT width");
+                prior=width;
+            }
+        }
+        t.read(o->o.initial);
+        if(t.labelWidth("4G+",3.5f)!=Protocol.labelWidth("4G+",3.5f))throw new AssertionError("default width");
+        // PLZ110 at 560 dpi: two 42 px icons, 21 px apart, then a 31 px signal gap.
+        int trim=t.signalStartTrim(3.5f);
+        if(344-(312+trim)-1!=21)throw new AssertionError("signal start gap");
+        for(int gap:new int[]{-30,0,15,100}){
+            t.set(SIGNAL_WIFI,gap);t.set(WIFI_BATTERY,gap);
+            if(t.signalStartTrim(3.5f)!=trim)throw new AssertionError("unrelated gap changed signal start");
+        }
+        t.read(o->o.initial);
         t.set(SIZE,150);t.set(LEFT,80);
         if(t.clockPixels(3.5f)!=53||t.clockPixels(3.3125f)!=50)throw new AssertionError("clock measurement");
         for(float density:new float[]{3.5f,3.3125f})for(int size:new int[]{100,130,150,180,300}){
@@ -93,6 +115,12 @@ public class Check {
         if(!t.customClock()||t.dp(LEFT)!=8||t.dp(SIZE)!=15||t.customIcons())throw new AssertionError("clock preset");
         t.set(WEIGHT,901);t.set(ALL,0);t.set(SIGNAL_WIFI,101);
         if(t.get(WEIGHT)!=0||t.customIcons())throw new AssertionError("invalid preferences");
+        t.set(ICON_TOP,27);t.set(ICON_LEFT,15);
+        if(!t.customIcons()||t.customSlots()||t.iconsX()!=1.5f||t.iconsY()!=2.7f)throw new AssertionError("right group");
+        t.set(ICON_BOTTOM,57);t.set(ICON_RIGHT,120);
+        if(t.iconsX()!=-10.5f||t.iconsY()!=-3||t.dp(LEFT)!=8)throw new AssertionError("opposite margins");
+        t.set(ICON_BOTTOM,27);t.set(ICON_RIGHT,15);
+        if(t.customIcons())throw new AssertionError("balanced margins");
         t.set(WIFI_BATTERY,-20);t.set(RAT_BATTERY,10);
         if(t.afterBattery(true,true,3.5f)!=-7||t.afterBattery(false,true,3.5f)!=3.5f||
            t.afterBattery(false,false,3.5f)!=0)throw new AssertionError("wrong network gap");
@@ -100,6 +128,8 @@ public class Check {
             t.set(ALL,overall);t.set(SIGNAL,single);
             if(Math.abs(t.extra(SIGNAL,100)+100-overall*single/100f)>.001f)throw new AssertionError("scale");
             for(float d:new float[]{1,3.3125f,3.5f,4}){
+                float start=6*d*t.scale(SIGNAL)-t.signalStartTrim(d);
+                if(t.signalStartTrim(d)<0||Math.abs(start-3*d)>1)throw new AssertionError("scaled signal start");
                 t.set(SIGNAL_RAT,20);
                 if(Math.abs(t.labelInset(d)*t.scale(SIGNAL)-2*d)>1)throw new AssertionError("scaled label gap");
                 t.set(SIGNAL_RAT,-30);
@@ -110,7 +140,119 @@ public class Check {
         if(t.customIcons()||t.get(SIZE)!=0||t.get(LEFT)!=0)throw new AssertionError("reset");
         System.out.println("Clock preset, defaults, bounds, scaling and network gaps passed");
     }
+    private static void inlineCharge(){
+        InlineCharge state=new InlineCharge();
+        Object body=new Object(),replacement=new Object();
+        for(int i=0;i<3;i++)if(!state.shouldHide(body,1))throw new AssertionError("rebind before draw");
+        state.record(body,1,true);
+        for(int frame=0;frame<120;frame++){
+            if(!state.shouldHide(body,1))
+                throw new AssertionError("external bolt exposed at frame "+frame);
+        }
+        for(int i=0;i<5;i++)if(!state.shouldHide(replacement,1))throw new AssertionError("skipped draw exposed external bolt");
+        state.record(replacement,1,true);
+        if(!state.shouldHide(replacement,2))throw new AssertionError("new charge type");
+        state.record(replacement,2,false);
+        if(state.shouldHide(replacement,2)||state.shouldHide(replacement,2))throw new AssertionError("failed draw");
+        if(!state.shouldHide(body,2))throw new AssertionError("failure leaked to different drawable");
+        state.record(body,2,false);
+        if(!state.shouldHide(body,1))throw new AssertionError("failure leaked to different charge type");
+        state.record(body,1,false);
+        state.record(body,1,true);
+        if(!state.shouldHide(body,1))throw new AssertionError("recovery");
+        state.record(replacement,2,false);
+        state.reset();
+        if(!state.shouldHide(replacement,2))throw new AssertionError("reenable");
+        System.out.println("Inline charge rebind, cached frames, replacement and fallback passed");
+    }
+    private static void clockIcons(){
+        if(Protocol.badgeOverlap(28,220,220,600,0)||!Protocol.badgeOverlap(28,220,219,600,0)
+                ||!Protocol.badgeOverlap(28,220,223,600,4)||Protocol.badgeOverlap(28,220,224,600,4)
+                ||Protocol.badgeOverlap(28,220,0,28,4)||Protocol.badgeOverlap(28,220,150,150,4))
+            throw new AssertionError("clock badge cloud boundary and restoration");
+        Protocol.BadgeReturn badge=new Protocol.BadgeReturn();
+        for(int i=0;i<=100;i++){
+            badge.update(i/100f);
+            if(badge.alpha()!=0)throw new AssertionError("badge visible on expansion");
+        }
+        for(int i=99;i>=0;i--){
+            int last=badge.alpha();
+            boolean redraw=badge.update(i/100f);
+            if(badge.alpha()<last||i>=45&&badge.alpha()!=0||i<=15&&badge.alpha()!=255||
+                    i==30&&Math.abs(badge.alpha()-128)>1||badge.alpha()!=0&&!redraw)
+                throw new AssertionError("badge return at "+i);
+        }
+        if(!badge.update(.2f)||badge.alpha()!=0||!badge.update(.15f)||badge.alpha()!=255||
+                badge.update(.15f)||badge.alpha()!=255||!badge.update(.18f)||badge.alpha()!=0)
+            throw new AssertionError("badge on swipe reversal or pause");
+        badge.update(1);
+        if(!badge.update(0)||badge.alpha()!=255||!badge.update(Float.NaN)||badge.alpha()!=0)
+            throw new AssertionError("badge on skipped or invalid frames");
+        System.out.println("Clock badge expansion, early return, pause and reversal passed");
+        if(Protocol.clockEnd(21,0,false,60)!=61||Protocol.clockEnd(21,0,false,0)!=21||
+           Protocol.clockEnd(21,14,true,60)!=75||Protocol.clockEnd(21,14,true,0)!=14)
+            throw new AssertionError("clock icon spacing and padding restoration");
+        String[] slots={"zen","volume","mute","alarm_clock","headset","nfc","bluetooth","location","wifi"};
+        int[] bits={1,2,2,8,16,32,64,128,0};
+        for(int i=0;i<slots.length;i++){
+            if(Protocol.ClockSlot.bit(slots[i],false)!=bits[i])throw new AssertionError(slots[i]);
+            if(Protocol.ClockSlot.bit(slots[i],true)!=(bits[i]==2?4:bits[i]))throw new AssertionError("vibration "+slots[i]);
+        }
+        for(int legacy=0;legacy<128;legacy++){
+            int migrated=Protocol.ClockSlot.selection(-1,legacy);
+            if((migrated&6)!=((legacy&2)==0?0:6)||(migrated&1)!=(legacy&1)||(migrated>>3)!=((legacy&60)>>2))
+                throw new AssertionError("legacy clock slots "+legacy);
+            for(int saved=0;saved<128;saved++)if(Protocol.ClockSlot.selection(saved,legacy)!=saved)
+                throw new AssertionError("new selection overridden "+saved);
+        }
+        if(Protocol.ClockSlot.choose(2,Protocol.Symbol.NONE,Protocol.Symbol.NONE)!=Protocol.Symbol.BELL||
+           Protocol.ClockSlot.choose(4,Protocol.Symbol.NONE,Protocol.Symbol.NONE)!=Protocol.Symbol.VIBRATE)
+            throw new AssertionError("sound symbols");
+        for(int selected=0;selected<256;selected++)for(int shown=0;shown<256;shown++){
+            int chosen=0;
+            for(int candidate=128;candidate>0;candidate>>=1){
+                if((candidate&shown)!=0&&Protocol.ClockSlot.prefer(selected,chosen,candidate))chosen=candidate;
+            }
+            if(chosen!=Integer.lowestOneBit(selected&shown))throw new AssertionError("priority "+selected+"/"+shown);
+            Protocol.Symbol off=Protocol.Symbol.NONE,heart=Protocol.Symbol.HEART;
+            if(Protocol.ClockSlot.choose(chosen,Protocol.Symbol.BED,heart)!=Protocol.Symbol.BED)
+                throw new AssertionError("focus priority");
+            Protocol.Symbol idle=Protocol.ClockSlot.choose(chosen,off,heart);
+            if((idle==heart)!=((selected&shown&127)==0))throw new AssertionError("custom priority");
+            if((Protocol.ClockSlot.choose(chosen,off,off)==Protocol.Symbol.ARROW)!=((selected&shown)==128))
+                throw new AssertionError("location only when free");
+        }
+        for(int i=0;i<8;i++){
+            Protocol.Activity expected=switch(i){
+                case 0->Protocol.Activity.NONE; case 1->Protocol.Activity.NAVIGATION;
+                case 2,3->Protocol.Activity.CALL; default->Protocol.Activity.RECORD;
+            };
+            if(Protocol.Activity.choose((i&4)!=0,(i&2)!=0,(i&1)!=0)!=expected)
+                throw new AssertionError("capsule priority "+i);
+        }
+        for(float size:new float[]{30,46,53,70,105})for(float rendered:new float[]{32,56,80}){
+            if(Protocol.notificationTarget(size,Protocol.NOTIFICATION_DEFAULT)!=size)
+                throw new AssertionError("notification default changed");
+            for(int percent=70;percent<=130;percent++){
+                float target=Protocol.notificationTarget(size,percent);
+                float scale=Protocol.notificationScale(rendered,target,88);
+                if(Math.abs(scale*rendered-Math.min(size*percent/100f,88))>.01f)
+                    throw new AssertionError("notification size "+percent+"%");
+            }
+        }
+        for(int invalid:new int[]{-1,0,69,131,Integer.MAX_VALUE})
+            if(Protocol.notificationTarget(52,invalid)!=52)throw new AssertionError("invalid notification percent");
+        if(Protocol.notificationScale(0,52,56)!=1)throw new AssertionError("empty notification");
+        for(boolean notice:new boolean[]{true,false}){
+            if(!Protocol.Activity.recorder(2,notice)||!Protocol.Activity.recorder(1,notice)
+                    ||Protocol.Activity.recorder(3,notice)||Protocol.Activity.recorder(-1,notice)!=notice)
+                throw new AssertionError("ColorOS recorder start, pause, stop or fallback");
+        }
+        System.out.println("65536 one-icon selections, sound migration, focus, location, recorder, capsules and notification size passed");
+    }
     public static void main(String[] args)throws Exception{
+        clockIcons();
+        inlineCharge();
         tuning();
         matching();
         for(String[] s:new String[][]{{"5G","5G"},{"5G +","5G+"},{"5G-A","5GA"},{"LTE+","4G+"},{"4G","4G"},
@@ -194,12 +336,26 @@ public class Check {
             {"/qs/widget/SimpleQsClock; extends","Lcom/oplus/systemui/qs/widget/OplusQSClock;"},
             {"/qs/fake/view/QsClock; extends","Lcom/oplus/systemui/qs/widget/OplusQSClock;"},
             {"/seamless/widget/StatusBarFakeFrame; extends","bindRealView()V"},
+            {"/seamless/widget/StatusBarFakeFrame; extends","dispatchDraw(Landroid/graphics/Canvas;)V"},
+            {"/StatClock; extends","getTransXForCoord()F"},
+            {"/StatClock; extends","onDraw(Landroid/graphics/Canvas;)V"},
+            {"/phone/ui/StatusBarIconControllerImpl; extends","setIconVisibility(Ljava/lang/String;Z)V"},
+            {"/NotificationIconContainer; extends","onMeasure(II)V"},
+            {"/NotificationIconContainer; extends","onDraw(Landroid/graphics/Canvas;)V"},
+            {"/GameModeObserver; extends","updateGameModeState()V"},
+            {"/RecordingController; extends","updateState(Z)V"},
+            {"/ZenModeControllerImpl; extends","fireConfigChanged(Landroid/service/notification/ZenModeConfig;)V"},
+            {"/NotifCollection; extends","dispatchEvents()V"},
+            {"/NotifCollection; extends","getAllNotifs()Ljava/util/Collection;"},
+            {"/NotificationEntry; extends","getSbn()Landroid/service/notification/StatusBarNotification;"},
             {"/seamless/widget/StatusBarFakeFrame; extends","getMView()Landroid/view/View;"},
             {"/separate/OplusSimpleQSFakeController; extends","access$updateFakeToStatusBarTranslation(Lcom/oplus/systemui/separate/OplusSimpleQSFakeController;)V"},
             {"/separate/OplusSimpleQSFakeController; extends","updateQSClockScale(F)V"},
             {"/separate/OplusSimpleQSFakeController; extends","updateFakeClockScale(F)V"},
             {"/qs/fake/OplusQSFakeStatusController; extends","access$updateClockScale(Lcom/oplus/systemui/qs/fake/OplusQSFakeStatusController;F)V"},
             {"/qs/fake/OplusQSFakeStatusController; extends","updateElementTranslation()V"},
+            {"/plugins/qs/seamless/SeparateQSFakeStatusController; extends","updateLeftAreaState(F)V"},
+            {"/plugins/qs/seamless/SeparateQSFakeStatusController$qsPanelExpandFractionListener$1; extends","onFractionChanged(F)V"},
             {"/StatusIconContainer; extends","onLayout(ZIIII)V"},
             {"/StatusIconDisplayable; extends","getVisibleState()I"},
             {"/StatusIconDisplayable; extends","getSlot()Ljava/lang/String;"},
@@ -208,7 +364,7 @@ public class Check {
             {"/OplusStatusBarMobileViewBinder$Os17Binding; extends","bindRoamingText(Z)V"}}){
             if(names.values().stream().noneMatch(s->s.contains(shape[0])&&s.contains(shape[1])))throw new AssertionError(Arrays.toString(shape));
         }
-        System.out.println("Verified plain mobile draw, type and roaming bindings");
+        System.out.println("Verified control center, clock, plain mobile draw, type and roaming bindings");
         for(String key:new String[]{"getActivityIndicatorIconResId()I","NetworkTypeText-","isVpnEnabled()Z","getVisibleState()I",
                 "calculateIconTranslations(Lcom/android/systemui/statusbar/phone/StatusBarLocation;Lcom/android/systemui/statusbar/phone/StatusIconContainer;Z)V",
                 "getHiddenAreas(Lcom/android/systemui/statusbar/phone/StatusBarLocation;)Ljava/util/ArrayList;",

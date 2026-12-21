@@ -2,7 +2,109 @@ package io.github.aiexile.iossignal;
 
 final class Protocol {
     static final String APP="io.github.aiexile.iossignal", SYSTEM="com.android.systemui",
-        RESPONSE=APP+".DIAGNOSTIC", CHANNEL="assistant_status", VERSION="5.0.3";
+        RESPONSE=APP+".DIAGNOSTIC", CHANNEL="assistant_status", VERSION="5.0.24";
+    static final String APPLE_RAT="apple_rat", PREVIEW=APP+".PREVIEW", SESSION="preview_session";
+    static final String AUTO_LOCATION="clock_auto_location";
+    static final String LEGACY_CLOCK_SLOTS="clock_slots", CLOCK_SLOTS="clock_slots_v2", NOTIFICATION_SIZE="notification_size";
+    static final String NOTIFICATION_PERCENT="notification_percent";
+    static final int NOTIFICATION_MIN=70, NOTIFICATION_MAX=130, NOTIFICATION_DEFAULT=100;
+    static final String HIDE_APPS="clock_hide_apps", CUSTOM="clock_custom", GLYPHS="clock_glyphs",
+        ANIMATE="clock_animate", CAPSULES="clock_capsules", FOCUS="clock_focus";
+    enum Symbol {
+        NONE("关闭"), HEART("爱心"), STAR("星星"), PERSON("个人"), WORK("工作"), BED("睡眠"),
+        CAR("驾驶"), GAME("游戏"), PLANE("飞机"), MOON("勿扰"), BELL("静音"), ARROW("定位"),
+        ALARM("闹钟"), HEADSET("耳机"), NFC("NFC"), BLUETOOTH("蓝牙"), VIBRATE("振动");
+        final String title;
+        Symbol(String title){this.title=title;}
+        static Symbol custom(String value){
+            for(Symbol s:values())if(s.ordinal()<=PLANE.ordinal()&&s.name().equals(value))return s;
+            return NONE;
+        }
+    }
+    enum Activity {
+        NONE(0), NAVIGATION(0xff007aff), CALL(0xff21b75b), RECORD(0xffff3b30);
+        final int color;
+        Activity(int color){this.color=color;}
+        static Activity choose(boolean recording,boolean call,boolean navigation){
+            return recording?RECORD:call?CALL:navigation?NAVIGATION:NONE;
+        }
+        static boolean recorder(int state,boolean notice){
+            // ColorOS Recorder writes 2 on start/resume, 1 on pause, 3 on finish.
+            return state==2||state==1||(state!=3&&notice);
+        }
+    }
+    // Lower bits win. Only the chosen icon leaves the right side.
+    enum ClockSlot {
+        ZEN(1,Symbol.MOON), SILENT(2,Symbol.BELL), VIBRATE(4,Symbol.VIBRATE), ALARM(8,Symbol.ALARM),
+        HEADSET(16,Symbol.HEADSET), NFC(32,Symbol.NFC), BLUETOOTH(64,Symbol.BLUETOOTH), LOCATION(128,Symbol.ARROW);
+        final int bit;
+        final Symbol glyph;
+        ClockSlot(int bit,Symbol glyph){this.bit=bit;this.glyph=glyph;}
+        // v1 bit 1 selected both ringer modes. Location has its own switch.
+        static int selection(int saved,int legacy){
+            if(saved>=0)return saved&(LOCATION.bit-1);
+            return (legacy&1)|((legacy&2)==0?0:SILENT.bit|VIBRATE.bit)|((legacy&60)<<1);
+        }
+        static int bit(String slot,boolean vibrating){
+            return switch(slot){
+                case "zen" -> ZEN.bit;
+                case "volume","mute" -> vibrating?VIBRATE.bit:SILENT.bit;
+                case "alarm_clock" -> ALARM.bit;
+                case "headset" -> HEADSET.bit;
+                case "nfc" -> NFC.bit;
+                case "bluetooth" -> BLUETOOTH.bit;
+                case "location" -> LOCATION.bit;
+                default -> 0;
+            };
+        }
+        static boolean prefer(int mask,int current,int candidate){
+            return (mask&candidate)!=0&&(current==0||candidate<current);
+        }
+        private static final ClockSlot[] ORDER=values();
+        static Symbol choose(int best,Symbol focus,Symbol custom){
+            if(focus!=Symbol.NONE)return focus;
+            if((best==0||best==LOCATION.bit)&&custom!=Symbol.NONE)return custom;
+            return best==0?Symbol.NONE:ORDER[Integer.numberOfTrailingZeros(best)].glyph;
+        }
+    }
+    // ColorOS uses 0 for the status bar and 1 for the expanded shade.
+    // Keep the mirror empty on the way out, even after reversing a swipe.
+    static final class BadgeReturn {
+        private float previous;
+        private int alpha;
+        int alpha(){return alpha;}
+        boolean update(float fraction){
+            if(!Float.isFinite(fraction))fraction=1f;
+            fraction=Math.max(0f,Math.min(1f,fraction));
+            if(fraction==previous)return false;
+            int old=alpha;
+            float t=fraction<previous?Math.max(0f,Math.min(1f,(.45f-fraction)/.30f)):0f;
+            alpha=Math.round(255f*t*t*(3f-2f*t));
+            previous=fraction;
+            // Even at full opacity, the inverse scale still changes each frame.
+            return old!=0||alpha!=0;
+        }
+    }
+    static int notificationPercent(int value){
+        return value>=NOTIFICATION_MIN&&value<=NOTIFICATION_MAX?value:NOTIFICATION_DEFAULT;
+    }
+    static float notificationTarget(float textSize,int percent){
+        return textSize*(notificationPercent(percent)/100f);
+    }
+    static float notificationScale(float rendered,float target,float space){
+        if(!(rendered>0&&target>0&&space>0)||!Float.isFinite(rendered))return 1;
+        return Math.min(space,target)/rendered;
+    }
+    static int clockEnd(int nativeEnd,int paddingRight,boolean customRight,int badgeWidth){
+        // StatClock normally reserves 6 dp after the text. With a compound
+        // icon that space would sit between the last digit and the icon.
+        // Keep real padding outside the icon and allow for truncated text width.
+        if(badgeWidth>0)return paddingRight+badgeWidth+1;
+        return customRight?paddingRight:nativeEnd;
+    }
+    static boolean badgeOverlap(int left,int right,int from,int to,int hysteresis){
+        return right>left&&to>from&&left<to&&right+hysteresis>from;
+    }
     static float ease(long elapsed,long duration){
         float t=Math.max(0f,Math.min(1f,(float)elapsed/duration));
         return t*t*(3f-2f*t);

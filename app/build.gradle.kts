@@ -3,6 +3,7 @@ import com.android.build.api.artifact.SingleArtifact
 
 plugins {
     id("com.android.application") version "9.5.0"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
 }
 
 val presetEndpoint = providers.gradleProperty("presetEndpoint")
@@ -14,10 +15,13 @@ require(endpoint.scheme == "https" && endpoint.host != null && endpoint.userInfo
 }
 
 android {
-    buildFeatures { buildConfig = true }
+    buildFeatures {
+        buildConfig = true
+        compose = true
+    }
     namespace = "io.github.aiexile.iossignal"
     compileSdk {
-        version = release(37) { minorApiLevel = 0 }
+        version = release(37) { minorApiLevel = 2 }
     }
     buildToolsVersion = "37.0.0"
 
@@ -26,8 +30,8 @@ android {
         minSdk = 33
         targetSdk = 37
         buildConfigField("String", "PRESET_ENDPOINT", "\"$presetEndpoint\"")
-        versionCode = 53
-        versionName = "5.0.3"
+        versionCode = 74
+        versionName = "5.0.24"
     }
 
     compileOptions {
@@ -43,8 +47,14 @@ android {
 }
 
 dependencies {
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.compose.foundation:foundation:1.13.0")
+    implementation("io.github.kyant0:backdrop:2.0.2")
+    implementation("io.github.kyant0:shapes:1.2.1")
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("io.github.libxposed:service:102.0.0")
+    implementation("io.noties.markwon:core:4.6.2")
+    implementation("io.noties.markwon:ext-strikethrough:4.6.2")
 }
 
 val systemUi = providers.gradleProperty("systemUiApk")

@@ -29,6 +29,7 @@ final class ChargeMark {
         }finally{c.restoreToCount(saved);}
     }
 
+    // A null canvas checks the layout without painting over a visible external bolt.
     boolean inline(Canvas c,RectF rect,String text,Paint systemPaint,Drawable icon){
         if(icon==null||text==null||text.isEmpty()||text.length()>3||systemPaint==null)return false;
         digits.set(systemPaint);digits.setXfermode(null);digits.setColorFilter(null);
@@ -43,6 +44,7 @@ final class ChargeMark {
         float inkWidth=iconHeight*ratio*(ratio>.8f?.90f:.69f);
         float scale=Protocol.digitScale(w,h,bounds.width(),bounds.height(),inkWidth);
         if(scale<=0)return false;
+        if(c==null)return true;
         float gap=h*.065f;
         float left=rect.left+(w-bounds.width()*scale-gap-inkWidth)*.5f;
         draw(c,icon,left+bounds.width()*scale+gap+inkWidth*.5f,rect.centerY(),iconHeight);

@@ -6,21 +6,112 @@ import android.view.View;
 import static io.github.aiexile.iossignal.Tuning.Option.*;
 
 final class Preview extends View {
-    int scene;
-    final Tuning model;
-    private final Panel panel;
-    private final android.content.SharedPreferences prefs;
-    private boolean option(String name,android.widget.Switch control,boolean initial){
-        return control!=null?control.isChecked():prefs==null?initial:prefs.getBoolean(name,initial);
+    private android.os.Bundle state=new android.os.Bundle();
+    private final java.util.List<Drawable> right=new java.util.ArrayList<>(),apps=new java.util.ArrayList<>();
+    boolean appleRat;
+    Tuning model;
+    boolean inside,large,hide,merge,arrows,editing;
+    boolean builtIn=true,notifications;
+    int capsule;
+    float notificationScale;
+    private Drawable badge,previous;
+    private Protocol.Symbol current=Protocol.Symbol.NONE;
+    private boolean ios;
+    private long changed;
+
+    private Drawable image(String key){
+        Bitmap bitmap=state.getParcelable(key,Bitmap.class);
+        if(bitmap==null)return null;
+        Drawable d=new android.graphics.drawable.BitmapDrawable(getResources(),bitmap).mutate();
+        d.setTint(foreground());
+        return d;
+    }
+    private Drawable mark(Protocol.Symbol symbol,boolean preferGlyph){
+        for(Protocol.ClockSlot s:Protocol.ClockSlot.values())if(s.glyph==symbol){
+            if(!preferGlyph||!ClockGlyph.available(symbol)){
+                Drawable d=image("slot"+s.bit);
+                if(d!=null)return d;
+            }
+        }
+        Drawable d=ClockGlyph.badge(symbol);
+        d.setTint(foreground());
+        return d;
+    }
+    void update(android.os.Bundle values,int mask,Protocol.Symbol custom,boolean focus,boolean capsules,
+                boolean glyphs,boolean animate){
+        state=values;
+        capsule=capsules?state.getInt("capsule"):0;
+        int active=state.getInt("slots");
+        Protocol.Symbol mode=focus?Protocol.Symbol.valueOf(state.getString("focus","NONE")):Protocol.Symbol.NONE;
+        Protocol.Symbol next=Protocol.ClockSlot.choose(active&mask,mode,custom);
+        if(next!=current||ios!=glyphs){
+            previous=badge;
+            changed=animate&&android.animation.ValueAnimator.areAnimatorsEnabled()?android.os.SystemClock.uptimeMillis():0;
+            current=next;ios=glyphs;
+        }
+        badge=next==Protocol.Symbol.NONE?null:mark(next,glyphs);
+        apps.clear();right.clear();
+        if(notifications)collect(apps,"app",8);
+        collect(right,"other",6);
+        for(Protocol.ClockSlot slot:Protocol.ClockSlot.values()){
+            if((active&slot.bit)==0||slot.glyph==next||slot==Protocol.ClockSlot.ZEN&&mode!=Protocol.Symbol.NONE)continue;
+            right.add(mark(slot.glyph,glyphs&&slot==Protocol.ClockSlot.LOCATION));
+        }
+        invalidate();
+    }
+    private void collect(java.util.List<Drawable> out,String prefix,int count){
+        for(int i=0;i<count;i++){
+            Drawable d=image(prefix+i);
+            if(d==null)break;
+            out.add(d);
+        }
+    }
+    private void drawBadge(Canvas c,Drawable d,float x,float y,float size,float opacity){
+        if(d==null||opacity<=0)return;
+        int saved=c.save();
+        c.translate(x,y-size/2);
+        c.scale(size/100,size/100);
+        d.setBounds(0,0,100,100);
+        d.setAlpha(Math.round(255*opacity));
+        d.draw(c);
+        c.restoreToCount(saved);
     }
     final KeyMark.Generation generation=new KeyMark.Generation();
     final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG); final KeyMark mark=new KeyMark();
     final ChargeMark bolt=new ChargeMark();
     int foreground(){return ((Screen)getContext()).ink;}
     final Drawable absent=icon(R.drawable.stat_signal_signal_null_lte);
-    final Drawable bars=icon(R.drawable.stat_signal_lte_signal_stacked_primary_4);
-    final Drawable dots=icon(R.drawable.stat_signal_lte_signal_stacked_secondary_4);
-    final Drawable wifi=icon(R.drawable.stat_signal_wifi_signal_4_os17);
+    private static final int[] single={
+        R.drawable.stat_signal_signal_lte_single_0_os17,
+        R.drawable.stat_signal_signal_lte_single_1_os17,
+        R.drawable.stat_signal_signal_lte_single_2_os17,
+        R.drawable.stat_signal_signal_lte_single_3_os17,
+        R.drawable.stat_signal_signal_lte_single_4_os17};
+    private static final int[] bars={
+        R.drawable.stat_signal_lte_signal_stacked_primary_0,
+        R.drawable.stat_signal_lte_signal_stacked_primary_1,
+        R.drawable.stat_signal_lte_signal_stacked_primary_2,
+        R.drawable.stat_signal_lte_signal_stacked_primary_3,
+        R.drawable.stat_signal_lte_signal_stacked_primary_4};
+    private static final int[] dots={
+        R.drawable.stat_signal_lte_signal_stacked_secondary_0,
+        R.drawable.stat_signal_lte_signal_stacked_secondary_1,
+        R.drawable.stat_signal_lte_signal_stacked_secondary_2,
+        R.drawable.stat_signal_lte_signal_stacked_secondary_3,
+        R.drawable.stat_signal_lte_signal_stacked_secondary_4};
+    private static final int[] wireless={
+        R.drawable.stat_signal_wifi_signal_0_os17,
+        R.drawable.stat_signal_wifi_signal_1_os17,
+        R.drawable.stat_signal_wifi_signal_2_os17,
+        R.drawable.stat_signal_wifi_signal_3_os17,
+        R.drawable.stat_signal_wifi_signal_4_os17};
+    private final android.util.SparseArray<Drawable> cache=new android.util.SparseArray<>();
+    private Drawable level(int[] ids,int n){
+        int id=ids[Math.min(4,n)];
+        Drawable d=cache.get(id);
+        if(d==null){d=icon(id);cache.put(id,d);}
+        return d;
+    }
     final Drawable body=icon(R.drawable.stat_battery_horizontal_bg);
     final Drawable glyph=icon(R.drawable.stat_charge_normal);
     private Drawable icon(int id){
@@ -29,86 +120,151 @@ final class Preview extends View {
         return icon;
     }
     final RectF batteryRect=new RectF(0,-7.4f,29.4f,7.4f);
-    private void battery(Canvas c,float left){
+    private boolean inlineCharge(){return inside&&state.getBoolean("showPercent",true);}
+    private void battery(Canvas c,int percent,boolean charging){
+        String number=state.getBoolean("showPercent",true)?Integer.toString(percent):"";
+        Drawable flash=charging?glyph:null;
         int save=c.save();
-        c.translate(left,0);
+
+        if(!builtIn){
+            paint.setColor(foreground());
+            c.drawRoundRect(1,-7,28,7,2,2,paint);
+            c.drawRect(28,-3,30,3,paint);
+            paint.setColor(((Screen)getContext()).night?Color.BLACK:Color.WHITE);
+            paint.setTextSize(11);paint.setTypeface(Typeface.DEFAULT_BOLD);
+            c.drawText(number,(inlineCharge()&&charging?11:14)-paint.measureText(number)/2,4,paint);
+            if(flash!=null){
+                flash.setTint(inlineCharge()?paint.getColor():foreground());
+                ChargeMark.draw(c,flash,inlineCharge()?22:36,0,inlineCharge()?12:19);
+            }
+            c.restoreToCount(save);
+            return;
+        }
         body.setTint(((Screen)getContext()).night?0xff676a72:0xffabaeb4);ChargeMark.draw(c,body,14.7f,0,16);
-        int clip=c.save();c.clipRect(0,-8,18.2f,8);
-        body.setTint(((Screen)getContext()).night?0xff405477:0xff353941);ChargeMark.draw(c,body,14.7f,0,16);
+        int clip=c.save();c.clipRect(0,-8,29.4f*percent/100f,8);
+        body.setTint(charging?0xff12b644:((Screen)getContext()).night?0xff405477:0xff353941);ChargeMark.draw(c,body,14.7f,0,16);
         c.restoreToCount(clip);
         paint.setColor(Color.WHITE);paint.setTextSize(12.4f);paint.setTypeface(Typeface.DEFAULT_BOLD);
-        if(glyph!=null)glyph.setTint(Color.WHITE);
-        if(!option("inside",panel==null?null:panel.inside,false)||!bolt.inline(c,batteryRect,"67",paint,glyph)){
-            c.drawText("67",13.25f-paint.measureText("67")/2,4.4f,paint);
-            if(glyph!=null){glyph.setTint(foreground());ChargeMark.draw(c,glyph,37,0,20);}
+        if(flash!=null)flash.setTint(Color.WHITE);
+        if(!inlineCharge()||!bolt.inline(c,batteryRect,number,paint,flash)){
+            c.drawText(number,13.25f-paint.measureText(number)/2,4.4f,paint);
+            if(flash!=null){flash.setTint(foreground());ChargeMark.draw(c,flash,37,0,20);}
         }
         c.restoreToCount(save);
     }
-    Preview(android.content.Context context,Tuning model,android.content.SharedPreferences prefs){
-        super(context);
-        this.model=model;this.panel=context instanceof Panel p?p:null;this.prefs=prefs;
-    }
-    protected void onDraw(Canvas c){
-        if(panel!=null&&(panel.hide==null||panel.merge==null))return;
-        boolean unavailable=scene>=8;
-        boolean cell=scene==2||scene==3||scene>=5&&scene<=7||scene==9||scene==11,big=cell&&!unavailable&&option("large",panel==null?null:panel.large,true);
-        boolean h=unavailable||option("hide",panel==null?null:panel.hide,true)||big,m=option("merge",panel==null?null:panel.merge,true),demoVpn=scene==0;
-        String gen=switch(scene){case 3->"4G";case 5->"4G+";case 6->"5G+";case 7->"5GA";default->"5G";};
-        boolean separate=demoVpn&&!m;
-        boolean showArrows=!unavailable&&!option("arrows",panel==null?null:panel.arrows,true)&&(cell||scene==4);
-        float signal=model.scale(SIGNAL),wireless=model.scale(WIFI),power=model.scale(BATTERY);
+    Preview(android.content.Context context){super(context);}
+    @Override protected void onDraw(Canvas c){
+        if(model==null)return;
+        String time=state.getString("time","");
+        int first=state.getInt("level0",-1),second=state.getInt("level1",-1);
+        int strength=state.getInt("strength",-1),battery=state.getInt("battery",-1);
+        boolean charging=state.getBoolean("charging"),wifi=state.getBoolean("wifi");
+        boolean mobile=state.getBoolean("cell")&&!wifi&&!state.getBoolean("flight");
+        String gen=state.getString("rat","");
+        if(gen.isEmpty())gen=state.getString("network","");
+        boolean big=mobile&&large&&!gen.isEmpty()&&first!=-2;
+        boolean small=!hide&&!big&&!gen.isEmpty()&&first>=0;
+        boolean roaming=!hide&&state.getBoolean("roaming");
+        boolean vpn=state.getBoolean("vpn"),combined=vpn&&merge&&wifi&&strength>=0;
+        boolean showWifi=wifi&&strength>=0;
+        boolean hasBars=first!=-1||second!=-1;
+        String traffic=arrows||!mobile?"":switch(state.getInt("traffic")){
+            case 1 -> "↓";case 2 -> "↑";case 3 -> "↑↓";default -> "";
+        };
+        float signal=model.scale(SIGNAL),wire=model.scale(WIFI),power=model.scale(BATTERY);
         float size=model.get(SIZE)==0?13:model.dp(SIZE);
         int weight=model.get(WEIGHT);
         paint.setTypeface(Typeface.create(Typeface.DEFAULT,weight==0?600:weight,false));
         paint.setTextSize(size);paint.setColor(foreground());
-        float left=model.dp(LEFT),right=model.dp(RIGHT);
-        float timeWidth=paint.measureText("18:40");
-        float labelGap=big?Math.max(-3.6f*signal,model.dp(SIGNAL_RAT)):0;
-        float end=(cell?(big?(gen.length()>2?58:48):22):22)*signal+labelGap;
-        float wifiLeft=end+5+model.dp(SIGNAL_WIFI);
-        if(!cell)end=wifiLeft+22*wireless;
-        float batteryLeft=end+6+model.afterBattery(!cell,big,1);
-        float icons=batteryLeft+(option("inside",panel==null?null:panel.inside,false)?29.4f:43)*power+(showArrows?6:0)*signal+(separate?16:0)+(h?0:4);
-        float span=Math.max(190,icons+timeWidth+left+right+34);
-        float k=Math.min(getWidth()/span,getHeight()/Math.max(42,size+Math.abs(model.dp(TOP)-model.dp(BOTTOM))+6));
+        float left=model.dp(LEFT),margin=model.dp(RIGHT);
+        float timeWidth=paint.measureText(time);
+        float labelGap=big?model.labelInset(100)/100f:0;
+        float label=big?model.labelWidth(gen,100)/100f:0;
+        float barsWidth=(hasBars?22:0)+(traffic.isEmpty()?0:7);
+        float end=(barsWidth+label+(small||roaming?5:0))*signal;
+        float wifiLeft=end+(end>0?5+model.dp(SIGNAL_WIFI):0);
+        if(showWifi)end=wifiLeft+22*wire;
+        float batteryLeft=end+(end>0?6+model.afterBattery(showWifi,big,1):0);
+        float icons=(battery>=0?batteryLeft+(!inlineCharge()&&charging?44:29.4f)*power:end)
+            +right.size()*16+(vpn&&!combined?16:0);
+        float appSide=notificationScale>0?Math.min(30,size*notificationScale):12;
+        float badgeWidth=badge==null?0:size+2;
+        float leftExtras=badgeWidth+apps.size()*(appSide+1)+(capsule!=0?6:0);
+        float span=Math.max(202,icons+timeWidth+left+margin+34+leftExtras)+Math.abs(model.iconsX());
+        float iconHeight=18*Math.max(Math.max(power,wire),Math.max(signal,model.scale(RAT)))+2*Math.abs(model.iconsY())+4;
+        float k=Math.min(getWidth()/span,getHeight()/Math.max(Math.max(34,iconHeight),Math.max(size,appSide)+Math.abs(model.dp(TOP)-model.dp(BOTTOM))+10));
         int base=c.save();
         c.translate(getWidth()/2f,getHeight()/2f);c.scale(k,k);
         float start=-span*.5f+12;
-        if(panel!=null&&model!=panel.tuning&&(left>0||right>0)){
+        if(editing&&(left>0||margin>0)){
             paint.setColor(0x22779ade);
-            c.drawRoundRect(start,-14,start+left+timeWidth+right,14,4,4,paint);
+            c.drawRoundRect(start,-14,start+left+timeWidth+margin,14,4,4,paint);
             paint.setColor(foreground());
         }
-        c.drawText("18:40",start+left,(model.dp(TOP)-model.dp(BOTTOM)-paint.ascent()-paint.descent())*.5f,paint);
-        float x=Math.max(start+timeWidth+left+right+8,span*.5f-12-icons);
-        c.translate(x+(h?0:4),0);
-        if(separate){mark.draw(c,h?5:2,0,1.12f,foreground());c.translate(16,0);}
+        float center=(model.dp(TOP)-model.dp(BOTTOM))*.5f;
+        float timeEnd=start+left+timeWidth;
+        if(capsule!=0){
+            paint.setColor(capsule);
+            c.drawRoundRect(start+left-5,center-size/2-3,timeEnd+5,center+size/2+3,size,size,paint);
+            paint.setColor(Color.WHITE);
+        }
+        c.drawText(time,start+left,center-(paint.ascent()+paint.descent())*.5f,paint);
+        float next=timeEnd+(capsule==0?2:8);
+        float fade=Math.min(1f,(android.os.SystemClock.uptimeMillis()-changed)/210f);
+        drawBadge(c,previous,next,center,size,1-fade);
+        drawBadge(c,badge,next,center,size,fade);
+        if(fade<1)postInvalidateOnAnimation();else previous=null;
+        next+=badgeWidth+margin+2;
+        for(Drawable d:apps){drawBadge(c,d,next,center,appSide,1);next+=appSide+1;}
+        c.translate(span*.5f-12-icons+model.iconsX(),model.iconsY());
+        for(Drawable d:right){drawBadge(c,d,0,0,14,1);c.translate(16,0);}
+        if(vpn&&!combined){mark.draw(c,7,0,1.12f,foreground());c.translate(16,0);}
         paint.setColor(foreground());paint.setStyle(Paint.Style.FILL);
         int save=c.save();c.scale(signal,signal);
-        if(unavailable)ChargeMark.draw(c,absent,11,0,18);
-        else{
-            ChargeMark.draw(c,bars,11,0,18);
-            ChargeMark.draw(c,dots,11,0,18);
+        if(small||roaming)c.translate(5,0);
+        if(hasBars){
+            if(first<0&&second<0)ChargeMark.draw(c,absent,11,0,18);
+            else if(!builtIn){
+                for(int i=0;i<4;i++){
+                    paint.setAlpha(i<Math.max(0,first)?255:65);
+                    c.drawRect(i*5,3-i*3,i*5+3,7,paint);
+                }
+                paint.setAlpha(255);
+            }else if(second!=-1){
+                ChargeMark.draw(c,first<0?icon(R.drawable.stat_signal_lte_signal_stacked_primary_noservice):level(bars,first),11,0,18);
+                ChargeMark.draw(c,level(dots,Math.max(0,second)),11,0,18);
+            }else ChargeMark.draw(c,level(single,first),11,0,18);
         }
-        if(!h){
-            paint.setTextSize(7.1f);paint.setTypeface(Typeface.create("sans-serif-black",Typeface.NORMAL));
-            paint.setTextScaleX(8.8f/paint.measureText(gen));
-            c.drawText(gen,-4,-2.3f,paint);paint.setTextScaleX(1);
+        if(small||roaming){
+            paint.setTextSize(7.1f);paint.setTypeface(Typeface.DEFAULT_BOLD);
+            if(small){
+                paint.setTextScaleX(8.8f/paint.measureText(gen));
+                c.drawText(gen,-4,-2.3f,paint);paint.setTextScaleX(1);
+            }
+            if(roaming)c.drawText("R",-4,6,paint);
         }
-        if(showArrows){
+        if(!traffic.isEmpty()){
             paint.setTypeface(Typeface.DEFAULT_BOLD);
-            paint.setTextSize(6f);c.drawText("↑↓",21.6f,6,paint);
+            paint.setTextSize(6f);c.drawText(traffic,hasBars?21.6f:0,6,paint);
         }
-        if(big)generation.draw(c,gen,28+labelGap/signal,0,14.4f,foreground());
+        if(big)generation.drawFitted(c,gen,barsWidth+labelGap,label-labelGap,0,1,foreground(),model.labelScale(),appleRat);
         c.restoreToCount(save);
-        if(showArrows)c.translate(6*signal,0);
-        save=c.save();c.translate(batteryLeft,0);c.scale(power,power);
-        battery(c,0);
-        c.restoreToCount(save);
-        if(!cell){
-            c.translate(wifiLeft,0);c.scale(wireless,wireless);
-            ChargeMark.draw(c,wifi,11.5f,0,17);
-            if(m&&demoVpn)mark.draw(c,18.5f,3.45f,1.15f,foreground());
+        if(battery>=0){
+            save=c.save();c.translate(batteryLeft,0);c.scale(power,power);
+            battery(c,battery,charging);
+            c.restoreToCount(save);
+        }
+        if(showWifi){
+            c.translate(wifiLeft,0);c.scale(wire,wire);
+            if(builtIn)ChargeMark.draw(c,level(wireless,strength),11.5f,0,17);
+            else{
+                paint.setColor(foreground());
+                paint.setAlpha(65);c.drawArc(-3,-7,25,21,-133,86,true,paint);
+                paint.setAlpha(255);
+                float r=3+2.75f*strength;
+                c.drawArc(11-r,7-r,11+r,7+r,-133,86,true,paint);
+            }
+            if(combined)mark.draw(c,18.5f,3.45f,1.15f,foreground());
         }
         c.restoreToCount(base);
     }

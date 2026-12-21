@@ -1,6 +1,6 @@
 package io.github.aiexile.iossignal;
 
-import android.graphics.Typeface;
+import android.graphics.*;
 import android.content.res.Resources;
 import android.os.Looper;
 import io.github.libxposed.api.XposedInterface;
@@ -22,6 +22,52 @@ final class StatusClock {
     private Field statusEnd,headerEnd;
     private int sizeId,measureHits;
     private Resources measuring;
+    private int capsuleColor;
+    private boolean canDrawCapsule;
+    private final Paint fill=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint digits=new Paint(Paint.ANTI_ALIAS_FLAG);
+    void capsule(int color){
+        if(color==capsuleColor)return;
+        capsuleColor=color;
+        for(TextView clock:clocks.keySet())if(clock!=null&&supportsBadge(clock)){
+            apply(clock);clock.invalidate();
+        }
+    }
+    int inset(TextView clock){
+        return canDrawCapsule&&capsuleColor!=0&&supportsBadge(clock)&&clock.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR
+            ?Math.round(clock.getTextSize()*.34f):0;
+    }
+    void installCapsule(XposedInterface module,ClassLoader loader)throws Exception{
+        Class<?> type=Match.owner(loader,"com.oplus.systemui.statusbar.widget.StatClock");
+        Method shift=Match.instance(type,true,"getTransXForCoord",float.class);
+        Method draw=Match.instance(type,true,"onDraw",void.class,Canvas.class);
+        digits.setColor(Color.WHITE);
+        digits.setBlendMode(BlendMode.SRC_ATOP);
+        module.hook(draw).intercept(chain->{
+            TextView clock=(TextView)chain.getThisObject();
+            int pad=inset(clock);
+            if(pad<=0||clock.getLayout()==null)return chain.proceed();
+            Canvas canvas=(Canvas)chain.getArg(0);
+            float x;
+            try{x=clock.getPaddingLeft()+(float)shift.invoke(clock);}
+            catch(ReflectiveOperationException|RuntimeException ignored){return chain.proceed();}
+            float end=x+clock.getPaint().measureText(clock.getText().toString());
+            float h=Math.min(clock.getHeight(),clock.getTextSize()*1.32f);
+            float cy=(clock.getHeight()+clock.getPaddingTop()-clock.getPaddingBottom())*.5f;
+            cy=Math.max(h/2,Math.min(clock.getHeight()-h/2,cy));
+            fill.setColor(capsuleColor);
+            canvas.drawRoundRect(x-pad,cy-h/2,end+pad,cy+h/2,h/2,h/2,fill);
+            // Tint the digits in an isolated layer. Keep the adjacent badge and the
+            // system's light/dark color state intact, including during transitions.
+            int save=canvas.saveLayer(null,null);
+            try{
+                Object result=chain.proceed();
+                canvas.drawRect(x-pad,0,end+pad,clock.getHeight(),digits);
+                return result;
+            }finally{canvas.restoreToCount(save);}
+        });
+        canDrawCapsule=true;
+    }
     StatusClock(Tuning tuning){this.tuning=tuning;}
 
     // ColorOS writes stat_clock_size directly to TextPaint before measuring minutes.
@@ -73,7 +119,7 @@ final class StatusClock {
         module.hook(method).intercept(chain->{
             TextView clock=(TextView)chain.getThisObject();
             if(Looper.myLooper()!=Looper.getMainLooper())return chain.proceed();
-            if(measure&&tuning.customClock())try{apply(clock);}catch(RuntimeException ignored){}
+            if(measure&&(tuning.customClock()||hasBadge(clock)||inset(clock)>0))try{apply(clock);}catch(RuntimeException ignored){}
             if(tuning.get(SIZE)==0)return chain.proceed();
             Resources previous=measuring;
             try{
@@ -109,6 +155,21 @@ final class StatusClock {
         clock.post(()->apply(clock));
     }
     void refresh(){for(TextView clock:clocks.keySet())if(clock!=null)apply(clock);}
+    boolean supportsBadge(TextView clock){
+        return statusEnd!=null&&statusEnd.getDeclaringClass().isInstance(clock)&&clocks.containsKey(clock);
+    }
+    private boolean hasBadge(TextView clock){
+        Original saved=clocks.get(clock);
+        return saved!=null&&saved.badgeWidth!=0;
+    }
+    void badgeWidth(TextView clock,int width){
+        Original saved=clocks.get(clock);
+        if(saved==null||saved.badgeWidth==width)return;
+        saved.badgeWidth=width;
+        apply(clock);
+        // The left side can already be measured when the right row changes.
+        clock.post(clock::requestLayout);
+    }
     int count(){return clocks.size();}
     private static final class Original {
         float size;
@@ -118,16 +179,17 @@ final class StatusClock {
         // Keep its text, minute measurement and padding on the same system dimensions.
         final boolean systemDimensions;
         Original(boolean systemDimensions){this.systemDimensions=systemDimensions;}
-        int originalEnd,appliedEnd;
+        int originalEnd,appliedEnd,badgeWidth;
         boolean endChanged;
         // StatClock adds paddingStart itself. The QS subclasses only add mPaddingEnd.
         boolean syncEnd(TextView view,Field field,boolean qs,boolean left,boolean right){
-            if(field==null||(!endChanged&&!right&&!(qs&&left)))return false;
+            if(field==null||(!endChanged&&!right&&!(qs&&left)&&badgeWidth==0))return false;
             try{
                 int current=field.getInt(view);
                 if(!endChanged||current!=appliedEnd)originalEnd=current;
-                endChanged=right||(qs&&left);
-                appliedEnd=(right?view.getPaddingRight():originalEnd)+(qs&&left?view.getPaddingLeft():0);
+                endChanged=right||(qs&&left)||badgeWidth!=0;
+                appliedEnd=Protocol.clockEnd(originalEnd,view.getPaddingRight(),right,badgeWidth)
+                    +(qs&&left?view.getPaddingLeft():0);
                 if(current==appliedEnd)return false;
                 field.setInt(view,appliedEnd);
                 return true;
@@ -135,10 +197,11 @@ final class StatusClock {
         }
         final int[] edges=new int[4];
         final boolean[] changed=new boolean[4];
-        int edge(int i,int current,int value,float d){
+        int edge(int i,int current,int value,float d){return edge(i,current,value,d,0);}
+        int edge(int i,int current,int value,float d,int minimum){
             if(!changed[i])edges[i]=current;
-            changed[i]=value!=0;
-            return changed[i]?Math.round(value*d/10f):edges[i];
+            changed[i]=value!=0||minimum>0;
+            return Math.max(minimum,value==0?edges[i]:Math.round(value*d/10f));
         }
     }
     void apply(TextView clock){
@@ -169,9 +232,10 @@ final class StatusClock {
                 clock.setTextSize(TypedValue.COMPLEX_UNIT_PX,original);
                 saved.size=0;
             }
-            int l=saved.edge(0,clock.getPaddingLeft(),tuning.get(LEFT),d);
+            int pad=inset(clock);
+            int l=saved.edge(0,clock.getPaddingLeft(),tuning.get(LEFT),d,pad);
             int t=saved.edge(1,clock.getPaddingTop(),tuning.get(TOP),d);
-            int r=saved.edge(2,clock.getPaddingRight(),tuning.get(RIGHT),d);
+            int r=saved.edge(2,clock.getPaddingRight(),tuning.get(RIGHT),d,saved.badgeWidth==0?pad:0);
             int b=saved.edge(3,clock.getPaddingBottom(),tuning.get(BOTTOM),d);
             if(l!=clock.getPaddingLeft()||t!=clock.getPaddingTop()||r!=clock.getPaddingRight()||b!=clock.getPaddingBottom()){
                 clock.setPadding(l,t,r,b);
@@ -179,7 +243,8 @@ final class StatusClock {
             }
             if(colorClock){
                 boolean ltr=clock.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR;
-                changed|=saved.syncEnd(clock,qs?headerEnd:statusEnd,qs,ltr&&tuning.get(LEFT)!=0,ltr&&tuning.get(RIGHT)!=0);
+                changed|=saved.syncEnd(clock,qs?headerEnd:statusEnd,qs,ltr&&tuning.get(LEFT)!=0,
+                    ltr&&(tuning.get(RIGHT)!=0||pad>0));
             }
         }
         if(changed||oldSize!=clock.getTextSize()){

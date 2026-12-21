@@ -14,25 +14,28 @@ final class Releases {
     private static final String WEB="https://github.com/"+REPO+"/releases/";
     private static final String TAG="[vV]?[0-9]{1,9}(\\.[0-9]{1,9}){0,3}";
     private static final String APK="[A-Za-z0-9_+-][A-Za-z0-9._+-]*\\.apk";
-    final String version,url,error;
+    final String version,url,notes,error;
     final boolean apk;
 
-    private Releases(String version,String url,boolean apk,String error){
-        this.version=version;this.url=url;this.apk=apk;this.error=error;
+    private Releases(String version,String url,boolean apk,String notes,String error){
+        this.version=version;this.url=url;this.apk=apk;this.notes=notes;this.error=error;
     }
     private static Releases failure(String message){
-        return new Releases(null,null,false,message);
+        return new Releases(null,null,false,"",message);
     }
     static boolean shouldCheck(boolean manual,String lastDay,LocalDate today){
         return manual||!today.toString().equals(lastDay);
     }
-    static Releases cachedUpdate(String url,String installed){
+    boolean shouldPrompt(String installed,String lastShown){
+        return newerThan(installed)&&!version.equals(lastShown);
+    }
+    static Releases cachedUpdate(String url,String installed,String notes){
         if(url==null||!url.startsWith(WEB))return null;
         String[] parts=url.substring(WEB.length()).split("/",-1);
         boolean apk=parts.length==3&&parts[0].equals("download")&&parts[2].replace("%2B","+").matches(APK);
         if(!apk&&!(parts.length==2&&parts[0].equals("tag")))return null;
         if(!parts[1].matches(TAG))return null;
-        Releases result=new Releases(parts[1].replaceFirst("^[vV]",""),url,apk,null);
+        Releases result=new Releases(parts[1].replaceFirst("^[vV]",""),url,apk,notes,null);
         return result.newerThan(installed)?result:null;
     }
     boolean newerThan(String installed){
@@ -69,7 +72,8 @@ final class Releases {
             if(apkUrl!=null){apkUrl=null;break;}
             apkUrl=published;
         }
-        return new Releases(version,apkUrl!=null?apkUrl:WEB+"tag/"+tag,apkUrl!=null,null);
+        String notes=data.opt("body") instanceof String body?body:"";
+        return new Releases(version,apkUrl!=null?apkUrl:WEB+"tag/"+tag,apkUrl!=null,notes,null);
     }
     static Releases latest(){
         HttpURLConnection connection=null;

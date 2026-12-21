@@ -12,7 +12,9 @@ public class CheckPresets {
         catch(JSONException expected){}
     }
     public static void main(String[] args)throws Exception{
-        Preset sample=Preset.recommended();
+        Preset sample=new Preset("时钟测试","测试者","PLZ110","ColorOS 17",560);
+        sample.market="一加 15T";
+        sample.values.put(SIZE,150);sample.values.put(LEFT,80);
         String json=sample.json().toString(2);
         if(!"一加 15T".equals(Preset.file(json).market))throw new AssertionError("market round trip");
         JSONObject legacy=sample.json();
@@ -58,6 +60,39 @@ public class CheckPresets {
         catch(JSONException expected){}
         if(Preset.catalog(cached).size()!=1)throw new AssertionError("cache");
         Preset.catalog(Files.readString(Path.of("presets/index.json")));
+        for(String word:List.of("傻_逼","Ｎ.ＭＳＬ","--","裸 聊","bad\nname"))
+            if(Preset.allowedName(word))throw new AssertionError("filter");
+        if(!Preset.allowedName("星河_23"))throw new AssertionError("nickname");
+        if(backup.submission(false,"测试","").getJSONObject("values").length()!=14)throw new AssertionError("legacy upload");
+        backup.values.put(RAT,121);
+        JSONObject expanded=backup.submission(true,"测试","星河");
+        if(expanded.getJSONObject("values").length()!=19||Preset.file(expanded.toString()).merged(before).get(RAT)!=121)
+            throw new AssertionError("community RAT round trip");
+        try{backup.submission(false,"测试","");throw new AssertionError("legacy RAT loss");}
+        catch(JSONException expected){}
+        expanded.getJSONObject("values").put("RAT",131);
+        rejects(expanded.toString());
+        Tuning larger=new Tuning();larger.set(RAT,128);
+        if(Preset.file(json).merged(larger).get(RAT)!=128)throw new AssertionError("missing RAT changed");
+        backup.values.put(ICON_RIGHT,82);
+        JSONObject post=backup.submission(true,"测试","星河_23");
+        if(!"星河_23".equals(post.getString("author"))||Preset.file(post.toString()).merged(before).iconsX()!=-8.2f)
+            throw new AssertionError("signed upload");
+        try{backup.submission(false,"测试","");throw new AssertionError("legacy data loss");}
+        catch(JSONException expected){}
+        backup.id=4;backup.uses=9;backup.stars=2;backup.mine=true;backup.featured=true;
+        rejects(backup.libraryEntry().toString());
+        Preset saved=Preset.catalog(Preset.encode(List.of(backup))).get(0);
+        if(saved.uses!=9||saved.stars!=2||!saved.featured||!saved.mine||saved.id!=4||saved.json().has("id"))
+            throw new AssertionError("metadata");
+        if(args.length==2){
+            Preset.Feed old=Preset.feed(Files.readString(Path.of(args[0])));
+            Preset.Feed fresh=Preset.feed(Files.readString(Path.of(args[1])));
+            if(old.modern()||!fresh.modern()||fresh.admin()||fresh.items().size()<old.items().size())
+                throw new AssertionError("public feed");
+            for(Preset p:old.items())if(!p.in(fresh.items()))throw new AssertionError("lost preset");
+            System.out.println("Verified "+old.items().size()+" migrated community presets");
+        }
         System.out.println("Preset merge, backup, file limits, validation and catalog checks passed");
     }
 }

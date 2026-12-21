@@ -6,6 +6,7 @@ import android.widget.LinearLayout;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.util.*;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import static io.github.aiexile.iossignal.Tuning.Option.*;
 
@@ -13,12 +14,14 @@ import static io.github.aiexile.iossignal.Tuning.Option.*;
 final class IconLayout {
     private final Tuning tuning;
     private final Predicate<ViewGroup> label;
+    private final BooleanSupplier trimSignal;
     private final Map<ViewGroup,WeakReference<Row>> rows=new WeakHashMap<>();
     private Method visible,slot;
     private Class<?> wifi,mobile,stacked;
-    IconLayout(Tuning tuning,Predicate<ViewGroup> label){
-        this.tuning=tuning;this.label=label;
+    IconLayout(Tuning tuning,Predicate<ViewGroup> label,BooleanSupplier trimSignal){
+        this.tuning=tuning;this.label=label;this.trimSignal=trimSignal;
     }
+    boolean enabled(){return trimSignal.getAsBoolean()||tuning.customIcons();}
     void resolve(ClassLoader cl)throws Exception{
         Class<?> icon=Class.forName(Protocol.SYSTEM+".statusbar.StatusIconDisplayable",false,cl);
         visible=icon.getMethod("getVisibleState");
@@ -32,8 +35,10 @@ final class IconLayout {
     float labelOffset(ViewGroup container,float density){
         WeakReference<Row> ref=rows.get(container);
         Row row=ref==null?null:ref.get();
-        if(row==null||!row.hasBattery())return 0;
-        return tuning.extra(BATTERY,row.meter.getWidth())+tuning.afterBattery(false,true,density);
+        if(row==null)return 0;
+        float shift=row.statusBar?-tuning.iconsX()*density:0;
+        return row.hasBattery()?shift+tuning.extra(BATTERY,row.meter.getWidth())+
+            tuning.afterBattery(false,true,density):shift;
     }
     private static boolean named(View v,String name){
         int id=v.getResources().getIdentifier(name,"id",Protocol.SYSTEM);
@@ -70,7 +75,7 @@ final class IconLayout {
         row.refresh();
     }
     void prepareMirror(View source){
-        if(!tuning.customIcons()||!named(source,"status_bar_end_side_container_for_fake"))return;
+        if(!enabled()||!named(source,"status_bar_end_side_container_for_fake"))return;
         int id=source.getResources().getIdentifier("statusIcons","id",Protocol.SYSTEM);
         if(id==0||!(source.findViewById(id) instanceof ViewGroup container))return;
         WeakReference<Row> ref=rows.get(container);
@@ -88,7 +93,8 @@ final class IconLayout {
         float sx,sy,scale=1;
         boolean translated;
         int frame;
-        void update(View view,float size,float x){
+        void update(View view,float size,float x){update(view,size,x,0);}
+        void update(View view,float size,float x,float y){
             if(scale!=1||size!=1){
                 // SystemUI can reapply its own ViewState during a network transition.
                 float xNow=view.getScaleX(),yNow=view.getScaleY();
@@ -99,11 +105,11 @@ final class IconLayout {
                 scale=size;
             }
             // Translation only. Scaling the animation matrix would multiply the ROM's X.
-            if(!translated&&x==0)return;
+            if(!translated&&x==0&&y==0)return;
             Matrix current=view.getAnimationMatrix();
             if(current!=null&&!current.isIdentity()&&(!translated||!current.equals(shift)))return;
-            if(x==0){view.setAnimationMatrix(null);translated=false;return;}
-            shift.setTranslate(x,0);
+            if(x==0&&y==0){view.setAnimationMatrix(null);translated=false;return;}
+            shift.setTranslate(x,y);
             if(!shift.equals(current))view.setAnimationMatrix(shift);
             translated=true;
         }
@@ -111,11 +117,14 @@ final class IconLayout {
     private final class Row implements View.OnAttachStateChangeListener,ViewTreeObserver.OnPreDrawListener {
         final ViewGroup container,parent,root;
         final View meter;
+        final boolean statusBar;
+        final Transform group=new Transform();
         final Map<View,Transform> applied=new WeakHashMap<>();
         int margin,frame;
         boolean listening,restoreClip;
         Row(ViewGroup container,ViewGroup parent,ViewGroup root,View meter){
             this.container=container;this.parent=parent;this.root=root;this.meter=meter;
+            statusBar=root==parent&&meter!=null;
         }
         boolean sameRow(){
             return container.getParent()==parent&&(root==parent||parent.getParent()==root)
@@ -130,11 +139,15 @@ final class IconLayout {
         }
         public void onViewDetachedFromWindow(View v){stop();}
         void refresh(){
-            if(!tuning.customIcons()){stop();return;}
+            if(!enabled()){stop();return;}
             if(!container.isAttachedToWindow())return;
+            // The default correction only moves icons inward.
+            if(tuning.customSlots()&&container.getClipChildren()){
+                container.setClipChildren(false);restoreClip=true;
+            }else if(!tuning.customSlots()&&restoreClip){
+                container.setClipChildren(true);restoreClip=false;
+            }
             if(!listening){
-                restoreClip=container.getClipChildren();
-                if(restoreClip)container.setClipChildren(false);
                 container.getViewTreeObserver().addOnPreDrawListener(this);
                 listening=true;
             }
@@ -145,6 +158,7 @@ final class IconLayout {
                 container.getViewTreeObserver().removeOnPreDrawListener(this);
             if(restoreClip){container.setClipChildren(true);restoreClip=false;}
             listening=false;
+            group.update(root,1,0,0);
             applied.forEach((view,t)->t.update(view,1,0));
             applied.clear();reserve(0);
         }
@@ -155,6 +169,7 @@ final class IconLayout {
             container.setLayoutParams(lp);
         }
         void place(View view,float scale,float offset){
+            if(scale==1&&offset==0)return; // stale transforms are restored below
             Transform t=applied.computeIfAbsent(view,k->new Transform());
             t.frame=frame;
             t.update(view,scale,-offset-(scale-1)*(view.getWidth()-view.getPivotX()));
@@ -168,17 +183,25 @@ final class IconLayout {
                     stop();return true;
                 }
                 // SystemIconFakeFrame draws the source even when its window is hidden.
+                float d=container.getResources().getDisplayMetrics().density;
+                // Only system_icons contains the full status row, including the battery.
+                // Move its common parent so native slot animations and clipping stay intact.
+                float dx=statusBar?tuning.iconsX()*d:0;
+                if(statusBar)group.update(root,1,dx,tuning.iconsY()*d);
                 if(container.getWidth()==0)return true;
                 frame++;
                 ViewGroup signal=null;
+                int firstSignal=-1;
                 View wlan=null;
                 for(int i=0;i<container.getChildCount();i++){
                     View child=container.getChildAt(i);
                     if(wifi.isInstance(child)&&shown(child))wlan=child;
                     if(child instanceof ViewGroup group&&(mobile.isInstance(child)||
-                        stacked.isInstance(child)&&"stacked_mobile".equals(slot.invoke(child)))&&shown(child))signal=group;
+                        stacked.isInstance(child)&&"stacked_mobile".equals(slot.invoke(child)))&&shown(child)){
+                        if(firstSignal<0)firstSignal=i;
+                        signal=group;
+                    }
                 }
-                float d=container.getResources().getDisplayMetrics().density;
                 float offset=0;
                 if(hasBattery()){
                     place(meter,tuning.scale(BATTERY),0);
@@ -194,17 +217,20 @@ final class IconLayout {
                     place(signal,tuning.scale(SIGNAL),offset);
                     offset+=tuning.extra(SIGNAL,signal.getWidth());
                 }
-                // Other system icons retain their size and move with the occupied edge.
+                // Child order is stable while ColorOS animates X. Move the whole
+                // preceding group once, without changing its internal gaps or
+                // the measured width used for cloud avoidance.
+                int trim=firstSignal>0&&trimSignal.getAsBoolean()?tuning.signalStartTrim(d):0;
                 for(int i=0;i<container.getChildCount();i++){
                     View v=container.getChildAt(i);
-                    if(v!=signal&&v!=wlan&&v.getVisibility()==View.VISIBLE&&v.getWidth()>0&&offset!=0)
-                        place(v,1,offset);
+                    if(v!=signal&&v!=wlan&&v.getVisibility()==View.VISIBLE&&v.getWidth()>0)
+                        place(v,1,i<firstSignal?offset-trim:offset);
                 }
                 for(Iterator<Map.Entry<View,Transform>> it=applied.entrySet().iterator();it.hasNext();){
                     Map.Entry<View,Transform> e=it.next();
                     if(e.getValue().frame!=frame){e.getValue().update(e.getKey(),1,0);it.remove();}
                 }
-                reserve(Math.round(offset));
+                reserve(Math.round(offset+Math.max(0,-dx)));
             }catch(Throwable error){stop();}
             return true;
         }

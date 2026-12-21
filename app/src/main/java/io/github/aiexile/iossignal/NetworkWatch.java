@@ -82,6 +82,16 @@ final class NetworkWatch {
         });
     }
     // Coalesce SystemUI security changes and re-read after network handover.
+    void preview(Context context,Intent message,Runnable deliver){
+        Handler h=worker;
+        if(h==null){deliver.run();return;}
+        h.post(()->{
+            Bundle radio=new Bundle();
+            RadioStatus.read(context,radio);
+            message.putExtras(radio);
+            main.post(deliver);
+        });
+    }
     void signal(){
         Handler h=worker;
         if(h==null)return;

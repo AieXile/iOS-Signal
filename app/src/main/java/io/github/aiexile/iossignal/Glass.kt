@@ -1,0 +1,294 @@
+package io.github.aiexile.iossignal
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.viewinterop.AndroidView
+import com.kyant.backdrop.catalog.components.*
+import android.view.View
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.drawPlainBackdrop
+import com.kyant.backdrop.effects.*
+import com.kyant.backdrop.shadow.Shadow
+
+internal class Palette(val dark: Boolean) {
+    val ink = Color(if (dark) 0xFFF4F7FF else 0xFF15213A)
+    val sub = Color(if (dark) 0xFFBBCAE1 else 0xFF51617B)
+    val blue = Color(if (dark) 0xFF88C9FF else 0xFF075CCC)
+    val tint = Color(if (dark) 0xFF19233A else 0xFFFFFFFF)
+    val warn = Color(if (dark) 0xFFFFCA84 else 0xFF975010)
+}
+
+private val LocalPalette = staticCompositionLocalOf { Palette(false) }
+internal val colors @Composable get() = LocalPalette.current
+internal val LocalGlassBackground = staticCompositionLocalOf<Backdrop> { error("Missing glass background") }
+
+@Composable
+internal fun Label(text: String, size: Int = 15, color: Color = colors.ink, bold: Boolean = false,
+                   modifier: Modifier = Modifier, center: Boolean = false) {
+    BasicText(text, modifier, style = TextStyle(color, size.sp,
+        if (bold) FontWeight.SemiBold else FontWeight.Normal,
+        lineHeight = (size * 1.38f).sp, textAlign = if (center) TextAlign.Center else TextAlign.Start))
+}
+
+@Composable
+internal fun Note(text: String, modifier: Modifier = Modifier) =
+    Label(text, 13, colors.sub, modifier = modifier)
+
+@Composable
+internal fun Section(text: String) =
+    Label(text, 17, bold = true, modifier = Modifier.padding(start = 9.dp, top = 7.dp).semantics { heading() })
+
+@Composable
+internal fun Divider() {
+    Spacer(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(0.7.dp).background(colors.sub.copy(.16f)))
+}
+
+@Composable
+internal fun GlassCard(modifier: Modifier = Modifier, opacity: Float = .64f,
+                       content: @Composable ColumnScope.() -> Unit) {
+    val tint = colors.tint.copy(opacity)
+    val shape = RoundedCornerShape(26.dp)
+    Column(modifier.fillMaxWidth().drawBackdrop(
+        backdrop = LocalGlassBackground.current, shape = { shape },
+        effects = {
+            vibrancy()
+            blur(14.dp.toPx())
+            lens(10.dp.toPx(), 14.dp.toPx())
+        },
+        shadow = { Shadow(radius = 12.dp, color = Color(0x14213466)) },
+        onDrawSurface = { drawRect(tint) }
+    ), content = content)
+}
+
+@Composable
+internal fun Action(text: String, modifier: Modifier = Modifier, primary: Boolean = false,
+                    enabled: Boolean = true, onClick: () -> Unit) {
+    LiquidButton(onClick, LocalGlassBackground.current, modifier.alpha(if (enabled) 1f else .45f),
+        enabled = enabled, surfaceColor = if (primary) Color(0xF20C6BEA) else colors.tint.copy(.70f)) {
+        Label(text, 14, if (primary) Color.White else colors.blue, true, center = true)
+    }
+}
+
+@Composable
+internal fun Setting(title: String, detail: String, checked: Boolean, enabled: Boolean = true,
+                     change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().alpha(if (enabled) 1f else .56f)
+        .toggleable(checked, interactionSource = null, indication = null,
+            enabled = enabled, role = Role.Switch, onValueChange = change)
+        .padding(18.dp, 15.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 15.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Label(title, 16, bold = true)
+            if (detail.isNotEmpty()) Note(detail)
+        }
+        LiquidToggle({ checked }, change, LocalGlassBackground.current, Modifier.clearAndSetSemantics {}, enabled)
+    }
+}
+
+internal enum class Art { Adjust, Icons, Phone, Info, Back, Reload, Clock, Size, Gap, Margin, Next, Check, Scene }
+
+@Composable
+internal fun Symbol(id: Art, tint: Color = colors.ink, side: Dp = 24.dp) {
+    Canvas(Modifier.size(side)) {
+        scale(size.width / 24, pivot = Offset.Zero) {
+            val stroke = Stroke(1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            fun line(x: Int, y: Int, a: Int, b: Int) =
+                drawLine(tint, Offset(x.toFloat(), y.toFloat()), Offset(a.toFloat(), b.toFloat()), 1.9f, StrokeCap.Round)
+            fun circle(x: Int, y: Int, r: Float) =
+                drawCircle(tint, r, Offset(x.toFloat(), y.toFloat()), style = stroke)
+            fun rect(x: Int, y: Int, w: Int, h: Int, r: Float = 2f) =
+                drawRoundRect(tint, Offset(x.toFloat(), y.toFloat()), androidx.compose.ui.geometry.Size(w.toFloat(), h.toFloat()),
+                    androidx.compose.ui.geometry.CornerRadius(r), style = stroke)
+            when (id) {
+                Art.Adjust -> {
+                    line(3,7,6,7); circle(9,7,3f); line(12,7,21,7)
+                    line(3,17,12,17); circle(15,17,3f); line(18,17,21,17)
+                }
+                Art.Icons -> {
+                    rect(3,3,7,7); rect(3,14,7,7); rect(14,14,7,7)
+                    line(17,2,17,10); line(13,6,21,6)
+                }
+                Art.Phone -> { rect(5,2,14,20,3.5f); line(10,19,14,19); line(11,5,13,5) }
+                Art.Clock -> { circle(12,12,9.5f); line(12,6,12,12); line(12,12,16,14) }
+                Art.Info -> { circle(12,12,9.5f); line(12,11,12,17); drawCircle(tint,1.3f,Offset(12f,7f)) }
+                Art.Reload -> {
+                    drawArc(tint, 9f, 317f, false, Offset(4f,4f), androidx.compose.ui.geometry.Size(16f,16f), style = stroke)
+                    line(19,2,19,8); line(13,8,19,8)
+                }
+                Art.Size -> { rect(3,11,10,10); rect(15,3,6,6); line(3,7,3,3); line(3,3,8,3); line(17,21,21,21); line(21,21,21,16) }
+                Art.Gap -> { line(2,5,2,19); line(22,5,22,19); line(6,12,18,12); line(6,12,9,9); line(6,12,9,15); line(18,12,15,9); line(18,12,15,15) }
+                Art.Margin -> { rect(2,4,20,16,3f); rect(7,9,10,6,1f) }
+                Art.Next -> { line(9,6,15,12); line(15,12,9,18) }
+                Art.Back -> { line(15,6,9,12); line(9,12,15,18) }
+                Art.Check -> { line(4,12,10,18); line(10,18,21,6) }
+                Art.Scene -> { line(3,8,20,8); line(16,4,20,8); line(4,16,21,16); line(4,16,8,20) }
+            }
+        }
+    }
+}
+
+// Adapted from Kyant0's ProgressiveBlurContent. The mask fades before the first unobscured row.
+private const val EDGE = """
+uniform shader content;
+uniform float height;
+half4 main(float2 p) {
+    float fade = 1.0 - smoothstep(height * 0.60, height, p.y);
+    return content.eval(p) * fade;
+}
+"""
+
+@Composable
+internal fun Screen.GlassPage(title: String, state: LazyListState, tabs: (@Composable (Backdrop) -> Unit)? = null,
+                              pinned: (@Composable (Float) -> Unit)? = null,
+                              content: LazyListScope.() -> Unit) {
+    val palette = remember(night) { Palette(night) }
+    val wallpaper = rememberLayerBackdrop()
+    val page = rememberLayerBackdrop()
+    val top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+    val bottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
+    val threshold = with(LocalDensity.current) { 44.dp.toPx() }
+    val progress = {
+        if (state.firstVisibleItemIndex > 0) 1f else (state.firstVisibleItemScrollOffset / threshold).coerceIn(0f,1f)
+    }
+    CompositionLocalProvider(LocalPalette provides palette, LocalGlassBackground provides wallpaper) {
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().layerBackdrop(page)) {
+                    Canvas(Modifier.fillMaxSize().layerBackdrop(wallpaper)) {
+                        drawRect(if (night) Color(0xFF0C1325) else Color(0xFFEDF3FF))
+                        fun glow(x: Float, y: Float, radius: Float, light: Long, dark: Long) {
+                            val c = Color(if (night) dark else light)
+                            drawRect(Brush.radialGradient(listOf(c, c.copy(0f)),
+                                Offset(size.width*x, size.height*y), size.minDimension * radius))
+                        }
+                        glow(.08f,.02f,.92f,0xFF9DDDFE,0xFF124977)
+                        glow(1f,.21f,.82f,0xFFC3B6FF,0xFF453879)
+                        glow(-.06f,.61f,.72f,0xFFB4EFE9,0xFF124552)
+                        glow(.94f,1f,.88f,0xFFB9D5FF,0xFF1C3665)
+                    }
+                    LazyColumn(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                        .widthIn(max = 640.dp).fillMaxSize(), state,
+                        contentPadding = PaddingValues(16.dp, top + 77.dp, 16.dp, bottom + if (tabs == null) 24.dp else 88.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+                }
+                Box(Modifier.fillMaxWidth().height(top + if (pinned == null) 86.dp else 160.dp).graphicsLayer { alpha = progress() }
+                    .drawPlainBackdrop(page, { RectangleShape }, {
+                        blur(16.dp.toPx())
+                        runtimeShaderEffect("SignalScrollEdge", EDGE, "content") { setFloatUniform("height", size.height) }
+                    }, onDrawSurface = {
+                        drawRect(Brush.verticalGradient(0f to palette.tint.copy(.80f), .6f to palette.tint.copy(.55f), 1f to Color.Transparent))
+                    }))
+                Row(Modifier.align(Alignment.TopCenter).padding(top = top)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                    .widthIn(max = 640.dp).fillMaxWidth().height(68.dp).padding(horizontal = 21.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (tabs == null) {
+                        TopButton(Art.Back, "返回", page) { finish() }
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    Label(title, 27, bold = true, modifier = Modifier.weight(1f).graphicsLayer {
+                        transformOrigin = TransformOrigin(0f,.5f)
+                        scaleX = 1f - .22f * progress()
+                        scaleY = scaleX
+                    }.semantics { heading() })
+                    if (tabs != null) TopButton(Art.Reload, "重启系统界面", page) { restart() }
+                }
+                if (pinned != null) {
+                    Box(Modifier.align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                        .widthIn(max = 640.dp).padding(horizontal = 16.dp).padding(top = top + 73.dp)) {
+                        CompositionLocalProvider(LocalGlassBackground provides page) { pinned(progress()) }
+                    }
+                }
+                if (tabs != null) Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                    .padding(start = 16.dp, end = 16.dp, bottom = bottom + 12.dp).widthIn(max = 248.dp)) { tabs(page) }
+            }
+            dialogs.Render(wallpaper)
+        }
+    }
+}
+
+@Composable
+private fun TopButton(icon: Art, label: String, layer: Backdrop, action: () -> Unit) {
+    LiquidButton(action, layer, Modifier.size(45.dp).semantics { contentDescription = label },
+        surfaceColor = colors.tint.copy(.52f)) { Symbol(icon) }
+}
+
+internal class GlassDialogs {
+    private var body by mutableStateOf<(@Composable () -> Unit)?>(null)
+    fun busy() = body != null
+    fun close() { body = null }
+    fun show(content: @Composable () -> Unit) { body = content }
+    fun confirm(title: String, text: String, action: String, run: Runnable, extra: View?) {
+        show {
+            Sheet(title, footer = { Actions(action) { close(); run.run() } }) {
+                Label(text, 15, colors.sub)
+                if (extra != null) AndroidView({ extra }, Modifier.fillMaxWidth())
+            }
+        }
+    }
+
+    @Composable
+    fun Actions(title: String, enabled: Boolean = true, onClick: () -> Unit) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Action("取消", Modifier.weight(1f)) { close() }
+            Action(title, Modifier.weight(1.4f), true, enabled, onClick)
+        }
+    }
+
+    @Composable
+    fun Sheet(title: String, header: @Composable () -> Unit = {}, footer: @Composable () -> Unit = {},
+              content: @Composable ColumnScope.() -> Unit) {
+        Column(Modifier.padding(19.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Label(title, 20, bold = true)
+            header()
+            Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(11.dp), content = content)
+            footer()
+        }
+    }
+
+    @Composable
+    fun Render(backdrop: Backdrop) {
+        val current = body ?: return
+        BackHandler { close() }
+        // Controls only sample the opaque dialog surface. Never refract the screen behind it.
+        val tint = colors.tint
+        val surface = rememberBackdrop(backdrop) { paint ->
+            paint()
+            drawRect(tint.copy(.86f))
+        }
+        Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(.32f)).clickable(null, null) { close() })
+            CompositionLocalProvider(LocalGlassBackground provides surface) {
+                GlassCard(Modifier.safeDrawingPadding().imePadding().padding(14.dp).widthIn(max = 460.dp).clickable(null, null) {}
+                    .semantics { paneTitle = "设置" }, .45f) {
+                    key(current) { current() }
+                }
+            }
+        }
+    }
+}

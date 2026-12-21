@@ -13,11 +13,12 @@ final class PlainMobile {
     private final Map<ViewGroup,WeakReference<Row>> rows=new WeakHashMap<>();
     private final Map<TextView,String> models=new WeakHashMap<>();
     private final Set<ViewGroup> unsupported=Collections.newSetFromMap(new WeakHashMap<>());
-    private boolean hide=true,arrows=true,large;
+    private boolean hide=true,arrows=true,large,appleRat;
     private KeyMark.Generation painter;
     boolean typeSeen,roamSeen,arrowSeen,largeSeen;
 
-    void settings(boolean hide,boolean arrows,boolean large){
+    void settings(boolean hide,boolean arrows,boolean large,boolean appleRat){
+        this.appleRat=appleRat;
         this.hide=hide;this.arrows=arrows;this.large=large;
         for(WeakReference<Row> ref:new ArrayList<>(rows.values())){
             Row row=ref.get();
@@ -30,6 +31,15 @@ final class PlainMobile {
     void model(TextView type,String label){
         models.put(type,label);
         type.invalidate();
+    }
+    String visibleNetwork(){
+        for(WeakReference<Row> ref:rows.values()){
+            Row row=ref.get();
+            if(row==null||!row.host.isShown())continue;
+            String label=row.network();
+            if(!label.isEmpty())return label;
+        }
+        return "";
     }
     Row row(ViewGroup host){
         WeakReference<Row> ref=rows.get(host);
@@ -123,7 +133,10 @@ final class PlainMobile {
             for(Mask m:activity)m.apply(arrows);
         }
         private String current(){
-            if(!large||!canReserve()||!group.isShown()||(!type.present()&&!icon.present()))return "";
+            return large&&canReserve()?network():"";
+        }
+        private String network(){
+            if(!group.isShown()||(!type.present()&&!icon.present()))return "";
             String model=models.get(text);
             if(model!=null&&!model.isEmpty())return model;
             return Protocol.visibleLabel(type.present()?text.getText():icon.view.getContentDescription());
@@ -142,7 +155,7 @@ final class PlainMobile {
             try{
                 String next=current();
                 int tint=text==null?0:text.getCurrentTextColor();
-                int width=next.isEmpty()||compact?0:Protocol.labelWidth(next,density())+tuning.labelInset(density());
+                int width=next.isEmpty()||compact?0:tuning.labelWidth(next,density());
                 reserve(width);
                 boolean ready=width>0&&host.getWidth()-group.getRight()>=width&&group.getWidth()>0;
                 mask(ready);
@@ -162,7 +175,7 @@ final class PlainMobile {
             if(!drawn||reserved==0||compact||host.getWidth()-group.getRight()<reserved)return;
             if(painter==null)painter=new KeyMark.Generation();
             int inset=tuning.labelInset(density());
-            painter.drawFitted(canvas,label,group.getRight()+inset,reserved-inset,host.getHeight()*.5f,density(),color);
+            painter.drawFitted(canvas,label,group.getRight()+inset,reserved-inset,host.getHeight()*.5f,density(),color,tuning.labelScale(),appleRat);
             largeSeen=true;
         }
     }

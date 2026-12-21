@@ -20,13 +20,24 @@ public class CheckReleases {
         Releases release=Releases.parse(200,data.toString());
         check(release.newerThan("4.9.9")&&!release.newerThan("4.10.0")&&!release.newerThan("5.0"),"numeric comparison");
         check(!release.apk&&release.url.equals(web+"tag/v4.10"),"release without APK");
-        Releases cached=Releases.cachedUpdate(release.url,"4.9");
-        check(cached!=null&&!cached.apk&&cached.version.equals("4.10"),"restore release page");
-        check(Releases.cachedUpdate(null,"4.9")==null,"no previous result");
-        check(Releases.cachedUpdate(release.url,"4.10.0")==null,"hide after upgrade");
-        check(Releases.cachedUpdate(release.url,"5.0")==null,"hide older release");
-        check(Releases.cachedUpdate("https://example.org/tag/v6","4.9")==null,"invalid cache host");
-        check(Releases.cachedUpdate(web+"tag/v6-beta","4.9")==null,"invalid cached tag");
+        check(release.notes.isEmpty(),"missing release body");
+        for(Object body:new Object[]{JSONObject.NULL,42}){
+            data.put("body",body);
+            check(Releases.parse(200,data.toString()).notes.isEmpty(),"non-text release body");
+        }
+        String notes="## 更新日志\r\n\r\n- **振动** 图标\n- [详情](https://github.com/)\n";
+        data.put("body",notes);
+        release=Releases.parse(200,data.toString());
+        check(notes.equals(release.notes),"keep Markdown verbatim");
+        check(release.shouldPrompt("4.9","")&&release.shouldPrompt("4.9","4.9.1"),"new version prompt");
+        check(!release.shouldPrompt("4.9","4.10")&&!release.shouldPrompt("4.10",""),"no duplicate or installed prompt");
+        Releases cached=Releases.cachedUpdate(release.url,"4.9",release.notes);
+        check(cached!=null&&!cached.apk&&cached.version.equals("4.10")&&notes.equals(cached.notes),"restore release page");
+        check(Releases.cachedUpdate(null,"4.9","")==null,"no previous result");
+        check(Releases.cachedUpdate(release.url,"4.10.0",notes)==null,"hide after upgrade");
+        check(Releases.cachedUpdate(release.url,"5.0",notes)==null,"hide older release");
+        check(Releases.cachedUpdate("https://example.org/tag/v6","4.9","")==null,"invalid cache host");
+        check(Releases.cachedUpdate(web+"tag/v6-beta","4.9","")==null,"invalid cached tag");
         String file="iOS-27-StatusBar-4.10.apk",url=web+"download/v4.10/"+file;
         JSONObject asset=new JSONObject().put("name",file).put("state","uploaded").put("browser_download_url",url);
         JSONArray assets=new JSONArray().put(asset);
@@ -37,9 +48,9 @@ public class CheckReleases {
         String escaped=web+"download/v4.10/"+signed.replace("+","%2B");
         asset.put("name",signed).put("browser_download_url",escaped);
         check(Releases.parse(200,data.toString()).url.equals(escaped),"encoded build suffix");
-        cached=Releases.cachedUpdate(escaped,"4.9");
-        check(cached!=null&&cached.apk&&cached.url.equals(escaped),"restore APK link");
-        check(Releases.cachedUpdate(escaped.replace("%2B","%2F"),"4.9")==null,"invalid cached APK");
+        cached=Releases.cachedUpdate(escaped,"4.9",release.notes);
+        check(cached!=null&&cached.apk&&cached.url.equals(escaped)&&notes.equals(cached.notes),"restore APK link and notes");
+        check(Releases.cachedUpdate(escaped.replace("%2B","%2F"),"4.9","")==null,"invalid cached APK");
         asset.put("browser_download_url",escaped.replace("%2B","%2F"));
         check(!Releases.parse(200,data.toString()).apk,"encoded separator rejected");
         asset.put("name",file);
@@ -61,8 +72,10 @@ public class CheckReleases {
             check(Releases.parse(code,"").error!=null,"HTTP "+code);
         }
         if(args.length>0){
-            Releases actual=Releases.parse(200,Files.readString(Path.of(args[0])));
+            String json=Files.readString(Path.of(args[0]));
+            Releases actual=Releases.parse(200,json);
             check(actual.apk,"GitHub APK");
+            check(actual.notes.equals(new JSONObject(json).optString("body","")),"GitHub release notes");
             System.out.println("GitHub v"+actual.version+" -> "+actual.url);
         }
         System.out.println("Release checks passed");

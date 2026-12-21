@@ -1,0 +1,175 @@
+package io.github.aiexile.iossignal
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.viewinterop.AndroidView
+import com.kyant.backdrop.catalog.components.*
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.Build
+import android.os.Bundle
+import android.widget.ImageView
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.text.style.TextAlign
+
+internal fun LazyListScope.aboutItems(panel: Panel) {
+    item {
+        GlassCard {
+            Column(Modifier.padding(21.dp),horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                AndroidView({ ImageView(it).apply { setImageResource(R.mipmap.launcher) } },Modifier.size(70.dp))
+                Label(panel.getString(R.string.title),22,bold = true)
+                Label("v${Protocol.VERSION}   ·   LSPosed 模块",14,colors.blue,true)
+                Note(panel.getString(R.string.about))
+                Action("检测更新",Modifier.fillMaxWidth(),true) { panel.checkRelease(true) }
+            }
+        }
+    }
+    item { Section("运行环境") }
+    item {
+        GlassCard {
+            SelectionContainer {
+                Column {
+                    val framework = remember(panel.connected) { panel.framework() }
+                    listOf("当前机型" to panel.modelName,"系统版本" to Build.DISPLAY,
+                        "Android" to panel.androidVersion(),"系统界面" to remember { panel.systemVersion() },
+                        "框架版本" to framework).forEachIndexed { i,(title, value) ->
+                        if (i > 0) Divider()
+                        Row(Modifier.padding(17.dp,14.dp),verticalAlignment = Alignment.CenterVertically) {
+                            Label(title,14,colors.sub,modifier = Modifier.width(81.dp))
+                            Spacer(Modifier.weight(1f))
+                            androidx.compose.foundation.text.BasicText(value,Modifier.widthIn(max = 214.dp),
+                                style = androidx.compose.ui.text.TextStyle(colors.ink,14.sp,textAlign = TextAlign.End))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    item { Action("收集适配信息",Modifier.fillMaxWidth()) { panel.diagnostics() } }
+    item { Note("液态玻璃组件源自 Kyant0 / AndroidLiquidGlass · Apache 2.0",Modifier.padding(horizontal = 10.dp)) }
+}
+
+internal class Details : Screen() {
+    private var autoCheck by mutableStateOf(false)
+    private var feedback by mutableStateOf("")
+    private var warning by mutableStateOf(false)
+    private var report by mutableStateOf("")
+    private var stamp by mutableStateOf("")
+    private var busy by mutableStateOf(false)
+    private var exportText: String? = null
+    private var zip = false
+    private val export = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val text = exportText ?: return@registerForActivityResult
+        exportText = null
+        val uri = result.data?.data ?: return@registerForActivityResult
+        if (result.resultCode != RESULT_OK || uri.scheme != "content") return@registerForActivityResult
+        val pack = zip
+        Thread({
+            val message = try {
+                requireNotNull(contentResolver.openOutputStream(uri,"wt")).use {
+                    if (pack) Survey.archive(this,text,it) else it.write(text.toByteArray())
+                }
+                "已导出报告"
+            } catch (_: Exception) { "导出失败，请检查系统文件权限或改用 TXT" }
+            runOnUiThread { toast(message) }
+        },"ReportExport").start()
+    }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        enableEdgeToEdge()
+        exportText = state?.getString("export")
+        zip = state?.getBoolean("zip") ?: false
+        autoCheck = autoEnabled()
+        feedback = if (autoCheck) "正在检查运行状态…" else "已关闭自动检查"
+        setContent {
+            GlassPage("收集适配信息",rememberLazyListState()) {
+                item {
+                    GlassCard {
+                        Setting("异常时自动收集","打开应用时检查框架、作用域和系统界面，异常时保留最近一份报告。",autoCheck) {
+                            autoCheck = it
+                            local.edit().putBoolean("auto",it).apply()
+                            warning = false
+                            feedback = if (it) "正在检查运行状态…" else "已关闭自动检查"
+                            if (it) scheduleCheck()
+                        }
+                        Column(Modifier.padding(start = 16.dp,end = 16.dp,bottom = 16.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Action("立即收集",Modifier.fillMaxWidth(),true) { probe(MANUAL) }
+                            Label(feedback,14,if (warning) colors.warn else colors.blue)
+                        }
+                    }
+                }
+                item {
+                    GlassCard {
+                        Column(Modifier.padding(16.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Label("本地报告",18,bold = true)
+                            Note(stamp)
+                            val ready = report.isNotEmpty() && !busy
+                            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Action("导出 TXT",Modifier.weight(1.35f),enabled = ready) { save(false) }
+                                Action("复制",Modifier.weight(1f),enabled = ready) {
+                                    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("适配报告",report))
+                                    toast("已复制报告")
+                                }
+                                Action("清除",Modifier.weight(1f),enabled = report.isNotEmpty()) {
+                                    confirm("清除本地报告？","已导出的文件不受影响。","确认清除") {
+                                        local.edit().remove("report").remove("stamp").remove("survey").remove("result").remove("last").apply()
+                                        refreshPage()
+                                    }
+                                }
+                            }
+                            Action("导出完整适配包 · ZIP",Modifier.fillMaxWidth(),enabled = ready) {
+                                confirm("导出完整适配包？","包含诊断报告及当前机型的系统界面 APK（${Survey.size(this@Details)}）。仅在开发者需要排查混淆或布局差异时使用。请确认有权分享，文件不会自动发送。","选择保存位置") { save(true) }
+                            }
+                            Note("报告仅保存在本机，不自动上传。包含设备和系统版本、框架、设置及网络状态，不含网络名称、IP、设备序列号或其他应用日志。")
+                            SelectionContainer { Label(report.ifEmpty { "点击「立即收集」可生成并查看报告。" },13) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onCollecting() { feedback = "正在读取系统界面状态…" }
+    override fun onResult(ok: Boolean, result: String) {
+        warning = !ok
+        feedback = result
+        refreshPage()
+    }
+    override fun refreshPage() {
+        val value = local.getString("report","").orEmpty()
+        busy = value.isNotEmpty() && !local.contains("survey")
+        stamp = if (value.isEmpty()) "尚无报告" else local.getString("stamp","").orEmpty() + if (busy) "  ·  扫描接口中…" else ""
+        report = if (value.isEmpty()) "" else value+"\n\n"+local.getString("survey","")
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("export",exportText)
+        outState.putBoolean("zip",zip)
+    }
+    private fun save(pack: Boolean) {
+        exportText = report
+        zip = pack
+        try {
+            export.launch(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                .setType(if (zip) "application/zip" else "text/plain")
+                .putExtra(android.content.Intent.EXTRA_TITLE,"iOS-27-StatusBar-"+System.currentTimeMillis()+if (zip) ".zip" else ".txt"))
+        } catch (_: android.content.ActivityNotFoundException) { toast("未找到文件选择器，请使用复制") }
+    }
+}

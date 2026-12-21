@@ -26,7 +26,8 @@ public final class Main extends XposedModule {
     private final Tuning tuning=new Tuning();
     private final PlainMobile plain=new PlainMobile(tuning);
     private final StatusClock clocks=new StatusClock(tuning);
-    private final IconLayout icons=new IconLayout(tuning,this::hasLabel);
+    private final ClockIcons clockIcons=new ClockIcons(clocks);
+    private final IconLayout icons=new IconLayout(tuning,this::hasLabel,()->style!=null&&this.hide);
     private boolean hasLabel(ViewGroup host){
         PlainMobile.Row row=plain.row(host);
         return row!=null?row.drawn:mobileViews.contains(host)&&largeOnRow(host);
@@ -50,7 +51,10 @@ public final class Main extends XposedModule {
     }
     private String lastProbe="";
     private SharedPreferences channel;
-    private final SharedPreferences.OnSharedPreferenceChangeListener commands=(p,k)->this.ui.post(this::command);
+    private final SharedPreferences.OnSharedPreferenceChangeListener commands=(p,k)->{
+        if(Protocol.SESSION.equals(k))this.ui.post(this::subscribePreview);
+        else this.ui.post(this::command);
+    };
     private String layout(){
         StringBuilder out=new StringBuilder("\n\n状态栏布局 · px\n");
         try{
@@ -80,6 +84,35 @@ public final class Main extends XposedModule {
             if(seen.isEmpty())out.append("未找到匹配视图");
         }catch(Throwable e){out.append("运行布局不可用  ").append(e.getClass().getSimpleName());}
         return out.toString();
+    }
+    private String previewToken="";
+    private long previewUntil;
+    private final Runnable samplePreview=this::sendPreview;
+    private void subscribePreview(){
+        ui.removeCallbacks(samplePreview);
+        previewToken=channel.getString(Protocol.SESSION,"");
+        if(previewToken.length()!=36)return;
+        previewUntil=SystemClock.elapsedRealtime()+15000;
+        sendPreview();
+    }
+    private void sendPreview(){
+        String token=previewToken;
+        if(!initialized||SystemClock.elapsedRealtime()>=previewUntil)return;
+        try{
+            Application app=(Application)Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null);
+            if(app==null)return;
+            Intent response=new Intent(Protocol.PREVIEW).setPackage(Protocol.APP).putExtra(Protocol.SESSION,token)
+                .putExtra("wifi",wifi).putExtra("vpn",vpn).putExtra("cell",cell);
+            String label=plain.visibleNetwork();
+            response.putExtra("rat",label.isEmpty()?rat:label);
+            if(batteryHook)try{battery.preview(response);}catch(Throwable ignored){}
+            try{clockIcons.preview(response);}catch(Throwable ignored){}
+            watch.preview(app,response,()->{
+                if(!token.equals(previewToken)||SystemClock.elapsedRealtime()>=previewUntil)return;
+                try{app.sendBroadcast(response);}catch(RuntimeException ignored){}
+                ui.postDelayed(samplePreview,1200);
+            });
+        }catch(Throwable ignored){}
     }
     private void command(){
         try{
@@ -138,6 +171,7 @@ public final class Main extends XposedModule {
         catch(Throwable e){hooks.put(feature,"跳过 · "+Match.reason(e));warn(e);return false;}
     }
     private final AtomicBoolean ready=new AtomicBoolean(), textSeen=new AtomicBoolean(), wifiSeen=new AtomicBoolean();
+    private volatile boolean appleRat;
     private volatile boolean hide=true, merge=true, wifi=false, vpn=false, cell=false, arrows=true, large=true;
     private NetworkWatch watch;
     private Object arrowState;
@@ -178,10 +212,12 @@ public final class Main extends XposedModule {
             hide=prefs.getBoolean("hide",true);
             merge=prefs.getBoolean("merge",true);
             arrows=prefs.getBoolean("arrows",true);
+            appleRat=prefs.getBoolean(Protocol.APPLE_RAT,false);
             large=prefs.getBoolean("large",true);
             inside=prefs.getBoolean("inside",false);
             tuning.read(o->prefs.getInt(o.key,o.initial));
             clocks.refresh();
+            clockIcons.refresh(prefs);
             icons.refresh();
             if(batteryHook)battery.setInside(inside);
             if(arrowState!=null)try{writeState.invoke(arrowState,Boolean.valueOf(arrows));}catch(Throwable e){warn(e);}
@@ -325,7 +361,7 @@ public final class Main extends XposedModule {
         });
     }
     private void updateMobiles(){
-        plain.settings(hide,arrows,large&&cell&&!wifi);
+        plain.settings(hide,arrows,large&&cell&&!wifi,appleRat);
         try{if(roamState!=null)writeState.invoke(roamState,Boolean.valueOf(hide));}catch(Throwable ignored){}
         try{if(state!=null)writeState.invoke(state,Boolean.valueOf(hide||showLarge()));}catch(Throwable ignored){}
         for(ViewGroup host:new ArrayList<>(mobileViews)){
@@ -349,7 +385,7 @@ public final class Main extends XposedModule {
         float d=host.getResources().getDisplayMetrics().density;
         // Keep the intrinsic width of the signal drawable. The host measures the
         // label or the inter-icon gap as part of its own slot before positioning.
-        int reserve=largeOnRow(host)?Protocol.labelWidth(rat,d)+tuning.labelInset(d):
+        int reserve=largeOnRow(host)?tuning.labelWidth(rat,d):
             (wifi||wifiOnRow.contains(host))&&wifiHook&&wifiLayout?Math.round(1.5f*d):0;
         if(lp.getMarginEnd()!=base+reserve){
             lp.setMarginEnd(base+reserve);
@@ -393,7 +429,8 @@ public final class Main extends XposedModule {
         }
         int sharedWidth(){
             float d=host.getResources().getDisplayMetrics().density;
-            return Protocol.sharedWidth(wifiWidth,d)+tuning.labelInset(d);
+            int width=Protocol.sharedWidth(wifiWidth,d);
+            return tuning.labelSlot(rat.length()==3?Math.max(width,Protocol.labelWidth(rat,d)):width,d);
         }
         boolean waiting(){return waitUntil>SystemClock.uptimeMillis();}
         void measure(View wifiSlot){
@@ -580,6 +617,21 @@ public final class Main extends XposedModule {
             Object result=chain.proceed();
             ViewGroup container=(ViewGroup)chain.getArg(1);
             if(container==null)return result;
+            TextView clock=clockIcons.cloudClock(container);
+            if(clock!=null){
+                List<?> hidden=null;
+                int left=0,right=0;
+                try{
+                    Object dispatch=dispatcher.get(chain.getThisObject()),where=chain.getArg(0);
+                    hidden=(List<?>)areas.invoke(dispatch,where);
+                    if(hidden!=null&&!hidden.isEmpty()){
+                        Object pair=span.invoke(null,clock,scale.invoke(dispatch,where));
+                        left=((Number)first.invoke(pair)).intValue();
+                        right=((Number)second.invoke(pair)).intValue();
+                    }
+                }catch(ReflectiveOperationException|RuntimeException ignored){/* Restore on unsupported ROMs. */}
+                clockIcons.avoidCloud(container,clock,hidden,left,right);
+            }
             for(int i=0;i<container.getChildCount();i++){
                 if(!(container.getChildAt(i) instanceof ViewGroup host))continue;
                 PlainMobile.Row single=plain.row(host);
@@ -616,7 +668,7 @@ public final class Main extends XposedModule {
                     int right=start+Math.round(((Float)x.invoke(target)+host.getWidth()-shift)*factor);
                     float scaled=factor*tuning.scale(Tuning.Option.SIGNAL);
                     int nativeWidth=Math.round((host.getWidth()-extra)*scaled);
-                    int labelWidth=shared?g.sharedWidth():Protocol.labelWidth(single==null?rat:single.label,d)+tuning.labelInset(d);
+                    int labelWidth=shared?g.sharedWidth():tuning.labelWidth(single==null?rat:single.label,d);
                     int fullLabel=Math.round(labelWidth*scaled);
                     boolean wasCompact=single==null?compact.contains(host):single.compact;
                     for(Object area:hidden)if(area instanceof Rect r&&!r.isEmpty()&&
@@ -681,11 +733,11 @@ public final class Main extends XposedModule {
                 float available=host.getWidth()-start;
                 int inset=tuning.labelInset(d);
                 start+=inset;available-=inset;
-                if(available<18*d)return result;
+                if(available<(4.1f+12*tuning.labelScale())*d)return result;
                 if(labelPaint==null)labelPaint=new KeyMark.Generation();
                 int color=tint(host,null);
                 if(g!=null)color=(color&0xffffff)|(Math.round(Color.alpha(color)*g.opacity())<<24);
-                labelPaint.drawFitted((Canvas)chain.getArg(0),rat,start,available,host.getHeight()*.5f,d,color);
+                labelPaint.drawFitted((Canvas)chain.getArg(0),rat,start,available,host.getHeight()*.5f,d,color,tuning.labelScale(),appleRat);
             }catch(Throwable ignored){}
             return result;
         });
@@ -870,7 +922,7 @@ public final class Main extends XposedModule {
         source.setAccessible(true);
         // Both simple and separate shades bind the real status bar before sizing the mirror.
         hook(Match.instance(frame,true,"bindRealView",void.class)).intercept(chain->{
-            if(tuning.customIcons()||tuning.customClock())try{
+            if(icons.enabled()||tuning.customClock())try{
                 View view=(View)source.invoke(chain.getThisObject());
                 if(view!=null){
                     icons.prepareMirror(view);
@@ -945,6 +997,26 @@ public final class Main extends XposedModule {
             return result;
         });
     }
+    private void setupControlCenterClock(ClassLoader cl)throws Exception{
+        // The separate control center translates its clock without calling
+        // either scale setter. Both the drag and reset pass through this method.
+        Class<?> owner=Match.owner(cl,"com.oplus.systemui.plugins.qs.seamless.SeparateQSFakeStatusController");
+        Method update=Match.instance(owner,true,"updateLeftAreaState",void.class,float.class);
+        Field container=owner.getDeclaredField("fakeClockContainer");
+        if(!ViewGroup.class.isAssignableFrom(container.getType())||Modifier.isStatic(container.getModifiers()))
+            throw new NoSuchFieldException(container.toString());
+        container.setAccessible(true);
+        Class<?> listener=Class.forName(owner.getName()+"$qsPanelExpandFractionListener$1",false,cl);
+        deoptimize(Match.instance(listener,true,"onFractionChanged",void.class,float.class));
+        hook(update).intercept(chain->{
+            Object result=chain.proceed();
+            try{
+                if(container.get(chain.getThisObject()) instanceof ViewGroup layer)
+                    clockIcons.updateMirror(layer,(float)chain.getArg(0));
+            }catch(Throwable e){warn(e);}
+            return result;
+        });
+    }
     private void setupClockScale(ClassLoader cl,boolean simple)throws Exception{
         Class<?> owner=Match.owner(cl,simple?"com.oplus.systemui.separate.OplusSimpleQSFakeController":
                 "com.oplus.systemui.qs.fake.OplusQSFakeStatusController");
@@ -974,18 +1046,20 @@ public final class Main extends XposedModule {
             boolean footer=!simple||!mirror;
             hook(method).intercept(chain->{
                 Object result=chain.proceed();
-                if(tuning.get(Tuning.Option.SIZE)==0)return result;
                 try{
                     Object controller=simple?chain.getThisObject():chain.getArg(0);
+                    float fraction=(float)chain.getArg(simple?0:1);
+                    ViewGroup layer=mirror?(ViewGroup)container.get(controller):null;
+                    if(layer!=null)clockIcons.updateMirror(layer,fraction);
+                    if(tuning.get(Tuning.Option.SIZE)==0)return result;
                     Object host=header.get(controller);
                     if(host==null||!(getClock.invoke(host) instanceof TextView clock))return result;
                     float size=clock.getTextSize();
                     int pixels=tuning.clockPixels(clock.getResources().getDisplayMetrics().density);
                     if(size<=0||pixels<=0||size==pixels)return result;
-                    float fraction=(float)chain.getArg(simple?0:1);
                     float ratio=pixels/size;
                     if(footer)scaleClock(clock,fraction,ratio,false);
-                    if(mirror&&container.get(controller) instanceof View view)scaleClock(view,fraction,ratio,true);
+                    if(layer!=null)scaleClock(layer,fraction,ratio,true);
                 }catch(Throwable e){warn(e);}
                 return result;
             });
@@ -1005,16 +1079,19 @@ public final class Main extends XposedModule {
             }catch(Throwable error){warn(error);}
             return chain.proceed();
         });
-        for(Method m:new Method[]{b.chargeChanged,b.iconChanged}){
-            hook(m).intercept(chain->{
-                Object result=chain.proceed();
-                try{b.changed((ViewGroup)chain.getThisObject());}catch(Throwable error){warn(error);}
-                return result;
-            });
-        }
+        hook(b.iconChanged).intercept(chain->{
+            Object result=chain.proceed();
+            try{b.changed((ViewGroup)chain.getThisObject());}catch(Throwable error){warn(error);}
+            return result;
+        });
+        hook(b.chargeChanged).intercept(chain->{
+            Object result=chain.proceed();
+            try{b.updateCharge((ViewGroup)chain.getThisObject(),chain.getArg(0));}catch(Throwable error){warn(error);}
+            return result;
+        });
         hook(b.bindCharge).intercept(chain->{
             Object result=chain.proceed();
-            try{b.changed((ViewGroup)chain.getArg(1));}catch(Throwable error){warn(error);}
+            try{b.updateCharge((ViewGroup)chain.getArg(1),chain.getArg(2));}catch(Throwable error){warn(error);}
             return result;
         });
         hook(b.dispatch).intercept(chain->{
@@ -1048,6 +1125,15 @@ public final class Main extends XposedModule {
             batteryHook=install("电池布局",cl,this::setupBattery);
             install("状态栏时钟",cl,this::setupClock);
             install("ColorOS 时钟测量",cl,loader->clocks.installMeasure(this,loader));
+            install("时钟后图标",cl,loader->clockIcons.installStatus(this,loader));
+            install("定位自动补位",cl,loader->clockIcons.installLocation(this,loader));
+            install("时钟胶囊",cl,loader->clocks.installCapsule(this,loader));
+            install("录屏状态",cl,loader->clockIcons.events.installRecording(this,loader));
+            install("通话、导航与录屏通知",cl,loader->clockIcons.events.installNotices(this,loader));
+            install("睡眠与驾驶模式",cl,loader->clockIcons.events.installZen(this,loader));
+            install("游戏模式",cl,loader->clockIcons.events.installGame(this,loader));
+            install("下拉隐藏时钟后图标",cl,loader->clockIcons.installClockMirror(this,loader));
+            install("通知图标跟随时钟",cl,loader->clockIcons.installNotifications(this,loader));
             install("下拉时钟测量",cl,loader->clocks.installHeader(this,loader));
             install("图标大小与间距",cl,this::setupIcons);
             install("下拉无缝过渡",cl,this::setupMirrors);
@@ -1055,6 +1141,7 @@ public final class Main extends XposedModule {
             install("合并式时钟过渡",cl,loader->setupClockMotion(loader,false));
             install("分离式时钟缩放",cl,loader->setupClockScale(loader,true));
             install("合并式时钟缩放",cl,loader->setupClockScale(loader,false));
+            install("分离式控制中心时钟后图标",cl,this::setupControlCenterClock);
             install("Compose 动态开关",cl,this::setupState);
             textHook=install("制式文字",cl,this::setupText);
             install("堆叠漫游 R",cl,this::setupRoaming);
@@ -1069,7 +1156,7 @@ public final class Main extends XposedModule {
             }else hooks.put("VPN 合并","跳过 · 缺少 Wi-Fi 组件");
             if((textHook&&getRat!=null)||wifiHook)mobileHook=install("双卡信号",cl,this::setupMobile);
             else hooks.put("双卡信号","跳过 · 无制式模型或 Wi-Fi 组件");
-            if(plainHook||mobileHook&&textHook&&getRat!=null)install("流体云避让",cl,this::setupCloud);
+            install("流体云避让",cl,this::setupCloud);
             if(mobileHook&&wifiHook&&wifiOffset!=null&&mobileOffset!=null)
                 install("切网占位",cl,this::setupHandover);
         }
