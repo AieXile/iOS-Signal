@@ -46,6 +46,8 @@ final class Tuning {
         return get(Option.SIZE)!=0||get(Option.WEIGHT)!=0||get(Option.LEFT)!=0||
             get(Option.RIGHT)!=0||get(Option.TOP)!=0||get(Option.BOTTOM)!=0;
     }
+    // A vertically centered clock moves by half the change in padding imbalance.
+    static float clockCenterY(float top,float bottom){return (top-bottom)*.5f;}
     float iconsX(){return (get(Option.ICON_LEFT)-get(Option.ICON_RIGHT))/10f;}
     float iconsY(){return (get(Option.ICON_TOP)-get(Option.ICON_BOTTOM))/10f;}
     boolean customIcons(){return iconsX()!=0||iconsY()!=0||customSlots();}

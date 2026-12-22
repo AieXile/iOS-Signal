@@ -11,7 +11,8 @@ import org.json.*;
 final class Releases {
     private static final String REPO="AieXile/iOS-Signal";
     private static final String API="https://api.github.com/repos/"+REPO+"/releases/latest";
-    private static final String WEB="https://github.com/"+REPO+"/releases/";
+    static final String PROJECT_URL="https://github.com/"+REPO;
+    private static final String WEB=PROJECT_URL+"/releases/";
     private static final String TAG="[vV]?[0-9]{1,9}(\\.[0-9]{1,9}){0,3}";
     private static final String APK="[A-Za-z0-9_+-][A-Za-z0-9._+-]*\\.apk";
     final String version,url,notes,error;

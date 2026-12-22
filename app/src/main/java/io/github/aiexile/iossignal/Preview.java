@@ -216,7 +216,7 @@ final class Preview extends View {
             c.drawRoundRect(start,-14,start+left+timeWidth+margin,14,4,4,paint);
             paint.setColor(foreground());
         }
-        float center=(model.dp(TOP)-model.dp(BOTTOM))*.5f;
+        float center=Tuning.clockCenterY(model.dp(TOP),model.dp(BOTTOM));
         float timeEnd=start+left+timeWidth;
         if(capsule!=0){
             paint.setColor(capsule);

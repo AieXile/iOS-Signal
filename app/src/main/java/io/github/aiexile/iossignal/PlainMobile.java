@@ -6,13 +6,14 @@ import android.widget.*;
 import java.lang.ref.WeakReference;
 import java.util.*;
 
-/** ColorOS 17 non-stacked signal. All mutable display state belongs to one host/SIM. */
+/** Non-stacked signal. All mutable display state belongs to one host/SIM. */
 final class PlainMobile {
     private final Tuning tuning;
     private final StatusFonts fonts;
     PlainMobile(Tuning tuning,StatusFonts fonts){this.tuning=tuning;this.fonts=fonts;}
     private final Map<ViewGroup,WeakReference<Row>> rows=new WeakHashMap<>();
-    private final Map<TextView,String> models=new WeakHashMap<>();
+    private final Map<View,String> models=new WeakHashMap<>();
+    boolean imageBinding;
     private final Set<ViewGroup> unsupported=Collections.newSetFromMap(new WeakHashMap<>());
     private boolean hide=true,arrows=true,large;
     private int ratWeight;
@@ -30,7 +31,7 @@ final class PlainMobile {
             }
         }
     }
-    void model(TextView type,String label){
+    void model(View type,String label){
         models.put(type,label);
         ModuleLog.event("单排模型",label);
         type.invalidate();
@@ -90,7 +91,7 @@ final class PlainMobile {
     final class Row implements View.OnAttachStateChangeListener,ViewTreeObserver.OnPreDrawListener {
         final ViewGroup host,group;
         final TextView text;
-        final Mask type,icon,roaming,roamingLarge;
+        final Mask type,icon,alone,roaming,roamingLarge;
         final Mask[] activity;
         final boolean hasArrows;
         boolean compact;
@@ -103,19 +104,22 @@ final class PlainMobile {
             this.host=host;this.group=group;
             text=find(group,"mobile_type_text") instanceof TextView t?t:null;
             type=new Mask(text);
-            icon=new Mask(image(group,"mobile_type_image"));
-            roaming=new Mask(find(group,"mobile_roaming_text") instanceof TextView t?t:null);
+            ImageView typeImage=image(group,"mobile_type_image");
+            icon=new Mask(typeImage!=null?typeImage:image(group,"mobile_type"));
+            alone=new Mask(image(group,"mobile_type_alone"));
+            roaming=new Mask(find(group,"mobile_roaming_text") instanceof TextView t?t:image(group,"mobile_roaming"));
             roamingLarge=new Mask(image(group,"mobile_roaming_large"));
             activity=new Mask[]{new Mask(image(group,"data_inout")),new Mask(image(group,"mobile_in")),
-                new Mask(image(group,"mobile_out")),new Mask(image(group,"mobile_inout"))};
+                new Mask(image(group,"mobile_out")),new Mask(image(group,"mobile_inout")),
+                new Mask(image(group,"data_inout_alone"))};
             boolean found=false;
             for(Mask m:activity)found|=m.view!=null;
             hasArrows=found;
         }
-        boolean hasType(){return text!=null||icon.view!=null;}
+        boolean hasType(){return text!=null||icon.view!=null||alone.view!=null;}
         boolean hasRoaming(){return roaming.view!=null||roamingLarge.view!=null;}
         boolean canReserve(){
-            return text!=null&&group.getLayoutParams() instanceof FrameLayout.LayoutParams
+            return (text!=null||imageBinding&&hasType())&&group.getLayoutParams() instanceof FrameLayout.LayoutParams
                 &&host.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR;
         }
         @Override public void onViewAttachedToWindow(View v){
@@ -127,23 +131,35 @@ final class PlainMobile {
             ViewTreeObserver tree=host.getViewTreeObserver();
             if(tree.isAlive())tree.removeOnPreDrawListener(this);
             compact=drawn=false;
-            type.apply(false);icon.apply(false);roaming.apply(false);roamingLarge.apply(false);
+            type.apply(false);icon.apply(false);alone.apply(false);roaming.apply(false);roamingLarge.apply(false);
             for(Mask m:activity)m.apply(false);
             reserve(0);
         }
         private void mask(boolean replacing){
-            type.apply(hide||replacing);icon.apply(hide||replacing);
+            type.apply(hide||replacing);icon.apply(hide||replacing);alone.apply(hide||replacing);
             roaming.apply(hide);roamingLarge.apply(hide);
             for(Mask m:activity)m.apply(arrows);
         }
         private String current(){
             return large&&canReserve()?network():"";
         }
+        private ImageView activeImage(){
+            if(icon.present()&&icon.view.isShown()&&((ImageView)icon.view).getDrawable()!=null)return (ImageView)icon.view;
+            return alone.present()&&alone.view.isShown()&&((ImageView)alone.view).getDrawable()!=null?(ImageView)alone.view:null;
+        }
         private String network(){
-            if(!group.isShown()||(!type.present()&&!icon.present()))return "";
-            String model=models.get(text);
+            ImageView image=activeImage();
+            if(!group.isShown()||(!type.present()&&image==null))return "";
+            String model=models.get(text!=null?text:image);
             if(model!=null&&!model.isEmpty())return model;
-            return Protocol.visibleLabel(type.present()?text.getText():icon.view.getContentDescription());
+            return Protocol.visibleLabel(type.present()?text.getText():image.getContentDescription());
+        }
+        private int tint(){
+            if(text!=null)return text.getCurrentTextColor();
+            ImageView image=activeImage();
+            if(image==null)return 0;
+            var colors=image.getImageTintList();
+            return colors==null?android.graphics.Color.WHITE:colors.getColorForState(image.getDrawableState(),colors.getDefaultColor());
         }
         private void reserve(int width){
             if(!(group.getLayoutParams() instanceof FrameLayout.LayoutParams lp))return;
@@ -158,7 +174,7 @@ final class PlainMobile {
         void update(){
             try{
                 String next=current();
-                int tint=text==null?0:text.getCurrentTextColor();
+                int tint=next.isEmpty()?0:tint();
                 int width=next.isEmpty()||compact?0:tuning.labelWidth(next,density());
                 reserve(width);
                 boolean ready=width>0&&host.getWidth()-group.getRight()>=width&&group.getWidth()>0;
@@ -174,7 +190,7 @@ final class PlainMobile {
         @Override public boolean onPreDraw(){update();return true;}
         void draw(Canvas canvas){
             if(!group.isShown()||group.getWidth()==0||group.getAlpha()==0)return;
-            typeSeen|=type.present()||icon.present();
+            typeSeen|=type.present()||icon.present()||alone.present();
             roamSeen|=roaming.present()||roamingLarge.present();
             for(Mask m:activity)arrowSeen|=m.present()&&m.view.isShown()&&((ImageView)m.view).getDrawable()!=null;
             if(!drawn||reserved==0||compact||host.getWidth()-group.getRight()<reserved)return;
@@ -206,7 +222,7 @@ final class PlainMobile {
             Row row=ref.get();
             if(row==null||!row.group.isShown()||row.group.getWidth()==0||row.group.getAlpha()==0)continue;
             active++;
-            for(Mask m:new Mask[]{row.type,row.icon})if(m.present()&&m.view.getAlpha()==0)hiddenType++;
+            for(Mask m:new Mask[]{row.type,row.icon,row.alone})if(m.present()&&m.view.getAlpha()==0)hiddenType++;
             for(Mask m:new Mask[]{row.roaming,row.roamingLarge})if(m.present()&&m.view.getAlpha()==0)hiddenR++;
             for(Mask m:row.activity)if(m.present()&&m.view.isShown()&&m.view.getAlpha()==0&&((ImageView)m.view).getDrawable()!=null)hiddenArrow++;
         }

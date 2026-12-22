@@ -60,7 +60,7 @@ final class Survey {
         try{
             Resources r=ctx.getPackageManager().getResourcesForApplication(Protocol.SYSTEM);
             Set<String> filters=new TreeSet<>(LayoutReport.ids);
-            Collections.addAll(filters,"icons","hover_system_icons_container");
+            Collections.addAll(filters,"icons","hover_system_icons_container","home_handle");
             for(String id:filters){
                 int value=r.getIdentifier(id,"id",Protocol.SYSTEM);
                 log.append(id).append(value==0?"  未找到":"  0x"+Integer.toHexString(value)).append('\n');
@@ -114,10 +114,13 @@ final class Survey {
         }
         String type(int n){return str(u(types+n*4));}
         int rank(String name){
+            if(name.endsWith("/navigationbar/views/NavigationBar;")
+                    ||name.endsWith("/gesture/sidegesture/OplusNavigationHandle;"))return 0;
             if(name.endsWith("/OplusHomeStatusBarViewModelImpl$isClockVisibleWithSeedling$1;")
                     ||name.endsWith("/OplusHomeStatusBarViewModelImpl$seedlingIntersectsMinutesArea$1;")
                     ||name.endsWith("/shared/ui/model/VisibilityModel;")
-                    ||name.endsWith("/StatClockSeedlingState;"))return 0;
+                    ||name.endsWith("/StatClockSeedlingState;")
+                    ||name.endsWith("/statusbar/policy/KeyguardStateControllerImpl;"))return 0;
             if(name.endsWith("/systemui/statusbar/policy/Clock;")||name.endsWith("/systemui/statusbar/widget/StatClock;")
                     ||name.endsWith("/systemui/qs/widget/OplusQSClock;")||name.endsWith("/systemui/qs/widget/SimpleQsClock;")
                     ||name.endsWith("/systemui/qs/fake/view/QsClock;")||name.endsWith("/systemui/seamless/widget/StatusBarFakeFrame;")
@@ -127,6 +130,8 @@ final class Survey {
                     ||name.endsWith("/systemui/plugins/qs/seamless/SeparateQSFakeStatusController$qsPanelExpandFractionListener$1;")
                     ||name.endsWith("/systemui/statusbar/StatusIconDisplayable;"))return 0;
             if(name.endsWith("/OplusStatusBarMobileViewBinder$Os17Binding;"))return 0;
+            if(name.endsWith("/common/ui/binder/IconViewBinder;")||name.endsWith("/common/shared/model/Icon$Resource;")
+                ||name.endsWith("/seeding/IScaledAncestorView;"))return 0;
             if(name.contains("$")||!name.contains("systemui"))return 9;
             String k=name.substring(name.lastIndexOf('/')+1);
             if(k.equals("OplusSeedlingCardController;")||k.equals("HiddenIconDispatcher;")
@@ -170,12 +175,19 @@ final class Survey {
                 if((name.contains("$")&&!name.equals("bind$updateChargingView")&&!clockMotion)||name.startsWith("<")&&!clockCtor)continue;
                 String k=name.toLowerCase(Locale.ROOT);
                 if(!(clockCtor||k.equals("getsmalltime")||k.contains("networktype")||k.contains("roamingtext")||k.contains("activity")||k.contains("vpn")||k.contains("tint")
+                    ||k.equals("bind")&&keys.get(h(m)).endsWith("/IconViewBinder;")||k.equals("getres")
+                    ||k.equals("onchange")&&keys.get(h(m)).endsWith("/GameModeObserver;")
+                    ||k.equals("getscaledancestorviewornull")||k.equals("getlocationbydefault")||k.equals("getlocationbyscaledancestorview")
+                    ||k.equals("getscaledancestorview")||k.equals("getscalefraction")||k.equals("getpivotxdirection")
+                    ||k.equals("calculatesecondtextmaxwidth")||k.equals("setfonttypeface")||k.equals("onhiddenchanged")||k.equals("ishidden")
                     ||k.equals("calculateminutestextwidth")||k.equals("reloaddimens")||k.equals("onconfigurationchanged")
+                    ||k.equals("getbarlayoutparamsforrotation")||k.equals("onattachedtowindow")&&keys.get(h(m)).endsWith("/OplusNavigationHandle;")
                     ||k.equals("onfinishinflate")||k.equals("bindrealview")||k.equals("getmview")||k.equals("updateminwidth")
                     ||clockMotion||k.equals("reloadstatclockdimens")||k.equals("refreshwidth")
                     ||k.equals("dispatchevents")||k.equals("getallnotifs")||k.equals("getsbn")
                     ||k.equals("updategamemodestate")||k.equals("fireconfigchanged")||k.equals("updatestate")
                     ||k.equals("seticonvisibility")||k.equals("invokesuspend")||k.equals("getvisibility")
+                    ||k.equals("settypeface")||k.equals("updatestates")||k.equals("notifykeyguardstate")
                     ||k.equals("calculateicontranslations")||k.equals("gethiddenareas")||k.equals("getlastshouldscale")
                     ||k.equals("computeseedlinghiddenlocation")||k.equals("getxtranslation")
                     ||k.contains("signalicon")||k.contains("visible")||k.contains("iconres")||k.contains("arrow")

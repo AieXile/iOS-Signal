@@ -41,7 +41,17 @@ final class ClockDiagnostics {
         return f;
     }
     void installModel(XposedInterface module,ClassLoader loader)throws Exception{
-        Class<?> type=Match.owner(loader,MODEL_CLASS+"$isClockVisibleWithSeedling$1");
+        Class<?> type;
+        try{type=Match.owner(loader,MODEL_CLASS+"$isClockVisibleWithSeedling$1");}
+        catch(ClassNotFoundException legacy){
+            Class<?> clock=Match.owner(loader,"com.oplus.systemui.statusbar.widget.StatClock");
+            module.hook(Match.instance(clock,true,"setClockVisibleByModel",void.class,boolean.class)).intercept(chain->{
+                Object result=chain.proceed();
+                event(MODEL,"模型可见="+chain.getArg(0));
+                return result;
+            });
+            return;
+        }
         Field base=field(type,"L$0"),overlap=field(type,"Z$0");
         Method visibility=Match.instance(Match.owner(loader,Protocol.SYSTEM+
             ".statusbar.pipeline.shared.ui.model.VisibilityModel"),true,"getVisibility",int.class);
@@ -56,7 +66,21 @@ final class ClockDiagnostics {
         });
     }
     void installArea(XposedInterface module,ClassLoader loader)throws Exception{
-        Class<?> type=Match.owner(loader,MODEL_CLASS+"$seedlingIntersectsMinutesArea$1");
+        Class<?> type;
+        try{type=Match.owner(loader,MODEL_CLASS+"$seedlingIntersectsMinutesArea$1");}
+        catch(ClassNotFoundException legacy){
+            Class<?> clock=Match.owner(loader,"com.oplus.systemui.statusbar.widget.StatClock");
+            Method hidden=Match.instance(clock,true,"isHidden",boolean.class);
+            module.hook(Match.instance(clock,true,"onHiddenChanged",void.class,java.util.ArrayList.class,boolean.class)).intercept(chain->{
+                Object result=chain.proceed();
+                try{
+                    if(chain.getArg(0) instanceof List<?> areas)
+                        event(AREA,"隐藏区="+areas.size()+" 缩放="+chain.getArg(1)+" 重叠="+hidden.invoke(chain.getThisObject()));
+                }catch(ReflectiveOperationException|RuntimeException e){error("避让区域",e);}
+                return result;
+            });
+            return;
+        }
         Field state=field(type,"L$0"),minutes=field(type,"L$1");
         Method hidden=Match.owner(loader,"com.oplus.systemui.statusbar.pipeline.shared.domain.model.StatClockSeedlingState")
             .getMethod("getHiddenAreas");

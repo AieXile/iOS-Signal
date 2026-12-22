@@ -10,7 +10,7 @@ import java.util.zip.ZipFile;
 class CheckStyle {
     // AndroidX also contributes dimensions to the merged APK. Only these belong to SystemUI.
     private static final String STATUS_DIMEN = "dimen/(?:status_bar_|signal_cluster_battery_|battery_).*";
-    private static final Pattern RESOURCE = Pattern.compile("    resource 0x\\w+ (\\S+).*");
+    private static final Pattern RESOURCE = Pattern.compile("    resource (0x\\w+) (\\S+).*");
     private static final Pattern VALUE = Pattern.compile("      \\(\\) (.+)");
 
     private static String dump(String... command) throws Exception {
@@ -30,9 +30,9 @@ class CheckStyle {
         for (String line : output.lines().toList()) {
             var resource = RESOURCE.matcher(line);
             if (resource.matches()) {
-                name = resource.group(1);
-                result.put(name, "");
-            } else if (name != null) {
+                name = resource.group(2);
+                result.put(name, name.startsWith("id/") ? resource.group(1) : "");
+            } else if (name != null && !name.startsWith("id/")) {
                 var value = VALUE.matcher(line);
                 if (value.matches()) result.put(name, value.group(1));
             }
@@ -52,6 +52,16 @@ class CheckStyle {
         require(file.matches(), "Expected an XML resource in " + apk + ": " + resource);
         return dump(aapt2, "dump", "xmltree", "--file", file.group(1), apk)
                 .replaceAll(" \\(line=\\d+\\)(?=\\R|$)", "");
+    }
+
+    private static void view(String xml,Map<String,String> resources,String id,String type)throws IOException{
+        String current="";
+        String target="=@"+resources.get("id/"+id);
+        for(String line:xml.lines().toList()){
+            if(line.stripLeading().startsWith("E: "))current=line.strip().substring(3);
+            if(line.contains(":id(")&&line.stripTrailing().endsWith(target)&&current.endsWith(type))return;
+        }
+        throw new IOException("Missing "+type+" for "+id+" in mobile layout");
     }
 
     private static void require(boolean condition, String message) throws IOException {
@@ -133,10 +143,49 @@ class CheckStyle {
         var names = all.keySet().stream().filter(name -> style.matcher(name).matches()).sorted().toList();
         if (!args[2].isEmpty()) {
             var host = resources(aapt2, args[2]);
-            for (String id : new String[]{"battery_icon_view","battery_charge_icon","battery_percentage_view"})
-                require(host.containsKey("id/"+id), "Missing SystemUI battery view: "+id);
-            for (String name : names) require(host.containsKey(name), "Missing in SystemUI: " + name);
-            System.out.println(names.size() + " SystemUI resource names matched");
+            for (String name : new String[]{"id/home_handle","layout/home_handle","dimen/navigation_handle_radius",
+                    "dimen/navigation_handle_height","dimen/navigation_handle_bottom","dimen/navigation_home_handle_width"})
+                require(host.containsKey(name), "Missing SystemUI gesture handle resource: " + name);
+            String handle = xmlTree(aapt2, args[2], host.get("layout/home_handle"));
+            require(handle.contains("E: com.oplus.systemui.navigationbar.gesture.sidegesture.OplusNavigationHandle"),
+                    "Unexpected gesture handle view");
+            System.out.println("Verified gesture handle layout and dimensions");
+            for (String id : new String[]{"battery_icon_view","battery_charge_icon","battery_percentage_view",
+                    "status_bar","clock_for_fake","notification_icon_area","notificationIcons",
+                    "status_bar_end_side_content","system_icons","statusIcons","dynamic_icon_group"})
+                require(host.containsKey("id/"+id), "Missing SystemUI status bar view: "+id);
+            boolean images=host.containsKey("id/mobile_type")&&host.containsKey("id/mobile_roaming")
+                    &&!host.containsKey("id/mobile_type_text");
+            String layout="layout/oplus_status_bar_mobile_signal_group"+(images?"":"_o17");
+            String mobile=xmlTree(aapt2,args[2],host.getOrDefault(layout,""));
+            require(mobile.contains("OplusModernStatusBarMobileView"),"Incorrect mobile host");
+            view(mobile,host,"mobile_group","LinearLayout");
+            view(mobile,host,"mobile_signal","ImageView");
+            view(mobile,host,"data_inout","ImageView");
+            view(mobile,host,"mobile_roaming_large","ImageView");
+            view(mobile,host,images?"mobile_type":"mobile_type_text",images?"ImageView":"TextView");
+            view(mobile,host,images?"mobile_roaming":"mobile_roaming_text",images?"ImageView":"TextView");
+            for(String id:new String[]{"wifi_signal","status_bar_view_state_tag"})
+                require(host.containsKey("id/"+id),"Missing signal view: "+id);
+            if(images){
+                String big=xmlTree(aapt2,args[2],host.getOrDefault(layout+"_big_fiveg",""));
+                view(big,host,"mobile_type_alone","ImageView");
+                view(big,host,"data_inout_alone","ImageView");
+                String wifi=xmlTree(aapt2,args[2],host.getOrDefault("layout/status_bar_wifi_group_inner",""));
+                for(String id:new String[]{"wifi_signal","wifi_inout","wifi_left"})view(wifi,host,id,"ImageView");
+                for(String label:new String[]{"stat_signal_connected_5g","stat_signal_connected_4gp_lte_big",
+                        "stat_sys_data_fully_connected_5g_a","stat_sys_data_fully_connected_5g_plus"})
+                    require(host.containsKey("drawable/"+label),"Missing image label: "+label);
+            }
+            int matched=0;
+            for(String name:names){
+                if(images&&(name.contains("_signal_stacked_")||name.equals("drawable/stat_signal_wifi_double_os17")
+                        ||name.startsWith("string/oplus_status_bar_wifi_")||name.equals("dimen/status_bar_wifi_left_text_margin_end")))continue;
+                String target=images?name.replaceFirst("_os17$",""):name;
+                require(host.containsKey(target),"Missing in SystemUI: "+target);
+                matched++;
+            }
+            System.out.println(matched+" SystemUI resource names matched, "+layout+" verified");
         }
         if (!args[3].isEmpty()) {
             var expected = resources(aapt2, args[3]);

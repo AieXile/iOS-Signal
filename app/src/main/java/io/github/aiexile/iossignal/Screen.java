@@ -6,6 +6,7 @@ import android.view.*;
 import android.widget.*;
 import io.github.libxposed.service.*;
 import io.noties.markwon.*;
+import io.noties.markwon.core.MarkwonTheme;
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin;
 import java.util.*;
 import java.lang.ref.WeakReference;
@@ -168,6 +169,9 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
             return "系统界面  "+scope+"\n内置图标="+p.getBoolean("style",true)+"\n小字隐藏="+p.getBoolean("hide",true)+"  制式大字="+p.getBoolean("large",true)
                 +"\n箭头隐藏="+p.getBoolean("arrows",true)+"  VPN 合并="+p.getBoolean("merge",true)
                 +"\n制式苹果字体="+p.getBoolean(Protocol.APPLE_RAT,false)+"  电池苹果字体="+p.getBoolean(Protocol.APPLE_BATTERY,false)
+                +"\n沉浸式横条="+p.getBoolean(Protocol.IMMERSIVE_NAV,false)
+                +"  长度="+p.getInt(Protocol.HANDLE_LENGTH,Protocol.LENGTH_DEFAULT)+" dp"
+                +"  底部间距="+p.getInt(Protocol.HANDLE_BOTTOM,Protocol.BOTTOM_DEFAULT)/10f+" dp"
                 +"\n充电图标="+(p.getBoolean("inside",false)?"内置":"外置")+"\n布局  "+tuning.summary()
                 +"\n时钟后图标="+badges.setEmptyValue("关闭")+"  定位自动补位="+p.getBoolean(Protocol.AUTO_LOCATION,true)
                 +"  空闲图标="+Protocol.Symbol.custom(p.getString(Protocol.CUSTOM,"NONE")).title
@@ -177,6 +181,12 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
     }
     void confirm(String title,String message,String button,Runnable run){
         dialogs.confirm(title,message,button,run,null);
+    }
+    void confirm(String title,String message,String button,Runnable run,View extra){
+        dialogs.confirm(title,message,button,run,extra);
+    }
+    void confirm(String title,String button,Runnable run,View header,View extra){
+        dialogs.confirm(title,button,run,header,extra);
     }
     void restart(){
         if(rootBusy){toast("正在重启系统界面");return;}
@@ -220,15 +230,24 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
         if(dialogs.busy())return;
         TextView notes=new TextView(this);
         Palette palette=appearance.getPalette();
-        notes.setTextSize(15);notes.setTextColor(palette.getPreviewInk());
+        notes.setTextSize(14);notes.setTextColor(palette.getPreviewInk());
+        notes.setIncludeFontPadding(false);
+        notes.setLineSpacing(2f,1.12f);
+        int notePadding=Math.round(4*getResources().getDisplayMetrics().density);
+        int blockMargin=Math.round(5*getResources().getDisplayMetrics().density);
+        notes.setPadding(notePadding,0,notePadding,notePadding);
         notes.setLinkTextColor(palette.getMonochrome()?palette.getPreviewInk():night?0xff95c5ff:0xff1265cf);
         if(result.notes.isBlank())notes.setText("此版本暂未提供更新日志。");
         else try{
             Markwon.builder(this)
                 .usePlugin(StrikethroughPlugin.create())
                 .usePlugin(new AbstractMarkwonPlugin(){
+                    @Override public void configureTheme(MarkwonTheme.Builder builder){
+                        builder.blockMargin(blockMargin).headingBreakHeight(0)
+                            .headingTextSizeMultipliers(new float[]{1.22f,1.12f,1.06f,1.03f,1.01f,1f});
+                    }
                     @Override public void configureConfiguration(MarkwonConfiguration.Builder builder){
-                        builder.linkResolver((view,link)->openReleaseLink(link));
+                        builder.linkResolver((view,link)->openWebLink(link));
                     }
                 }).build().setMarkdown(notes,result.notes);
         }catch(RuntimeException malformed){ModuleLog.error("更新说明",malformed);
@@ -236,17 +255,17 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
         }
         dialogs.confirm("发现新版本 v"+result.version,
             "当前版本 v"+Protocol.VERSION+" · 安装后请重启系统界面",
-            result.apk?"下载 APK":"查看发布页",()->openReleaseLink(result.url),notes);
+            result.apk?"下载 APK":"查看发布页",()->openWebLink(result.url),notes);
         local.edit().putString("releaseShown",result.version).apply();
     }
-    private void openReleaseLink(String link){
+    void openWebLink(String link){
         android.net.Uri uri=android.net.Uri.parse(link);
         if(uri.getHost()==null||!("https".equalsIgnoreCase(uri.getScheme())||"http".equalsIgnoreCase(uri.getScheme()))){
             toast("仅支持打开网页链接");
             return;
         }
         try{startActivity(new Intent(Intent.ACTION_VIEW,uri));}
-        catch(ActivityNotFoundException|SecurityException e){ModuleLog.error("更新链接",e);toast("无法打开链接，请检查浏览器设置");}
+        catch(ActivityNotFoundException|SecurityException e){ModuleLog.error("网页链接",e);toast("无法打开链接，请检查浏览器设置");}
     }
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     @Override protected void onCreate(Bundle state){

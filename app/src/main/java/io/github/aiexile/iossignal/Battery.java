@@ -61,7 +61,19 @@ final class Battery {
         drawContent=Match.instance(horizontal,true,"drawContent",void.class,Canvas.class,RectF.class);
         // A missing measurement method must not disable the charging icon hook.
         try{measureDigits=Match.instance(horizontal,true,"updatePercentInTextBounds",void.class);}
-        catch(NoSuchMethodException unavailable){ModuleLog.error("电量测量接口",unavailable);lastError="电量文字测量接口未匹配";}
+        catch(NoSuchMethodException legacy){
+            // ColorOS 16 updates textRect inside its typeface setter.
+            try{measureDigits=Match.instance(horizontal,true,"setFontTypeface",void.class,Typeface.class);}
+            catch(NoSuchMethodException unavailable){ModuleLog.error("电量测量接口",unavailable);lastError="电量文字测量接口未匹配";}
+        }
+        if(measureDigits!=null)measureDigits.setAccessible(true);
+    }
+    private void setDigits(Drawable content,Paint pen,Typeface face)throws ReflectiveOperationException{
+        if(measureDigits.getParameterCount()==1)measureDigits.invoke(content,face);
+        else{
+            pen.setTypeface(face);
+            measureDigits.invoke(content);
+        }
     }
     void start(boolean value,int weight){enabled=true;settings(value,weight);}
     void settings(boolean value,int weight){
@@ -196,8 +208,7 @@ final class Battery {
             Paint pen=(Paint)paint.get(content);
             // SystemUI may have installed a new system face while the switch was on.
             if(pen.getTypeface()==digits){
-                pen.setTypeface(originalFaces.get(content));
-                measureDigits.invoke(content);
+                setDigits(content,pen,originalFaces.get(content));
                 content.invalidateSelf();
             }
         }catch(Exception error){ModuleLog.error("电量字体还原",error);lastError=Match.reason(error);}
@@ -229,9 +240,8 @@ final class Battery {
             Paint pen=(Paint)paint.get(content);
             if(pen.getTypeface()==digits)return;
             originalFaces.put(content,pen.getTypeface());
-            pen.setTypeface(digits);
             // Both drawContent and the inline bolt must use the new ink bounds.
-            measureDigits.invoke(content);
+            setDigits(content,pen,digits);
         }catch(Exception error){ModuleLog.error("内置电量字体",error);
             lastError=Match.reason(error);
             measurementFailed=true;

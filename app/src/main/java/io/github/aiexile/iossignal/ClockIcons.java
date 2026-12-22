@@ -17,6 +17,25 @@ final class ClockIcons {
     private int mask;
     private boolean sync,hideApps,glyphs,animate,focusEnabled;
     private Boolean locationActive;
+    private boolean keyguard;
+    void installKeyguard(XposedInterface module,ClassLoader cl)throws Exception{
+        Class<?> type=Match.owner(cl,Protocol.SYSTEM+".statusbar.policy.KeyguardStateControllerImpl");
+        Method method=Match.instance(type,true,"notifyKeyguardState",void.class,boolean.class,boolean.class);
+        android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
+        module.hook(method).intercept(chain->{
+            Object result=chain.proceed();
+            boolean showing=(boolean)chain.getArg(0)&&!(boolean)chain.getArg(1);
+            main.post(()->{
+                if(keyguard==showing)return;
+                keyguard=showing;
+                for(ViewGroup row:rows.keySet()){
+                    TextView time=clock(row);
+                    if(time!=null)refreshVisibility(row,time);
+                }
+            });
+            return result;
+        });
+    }
     void installLocation(XposedInterface module,ClassLoader cl)throws Exception{
         Class<?> controller=Match.owner(cl,Protocol.SYSTEM+".statusbar.phone.ui.StatusBarIconControllerImpl");
         Method method=Match.instance(controller,true,"setIconVisibility",void.class,String.class,boolean.class);
@@ -56,7 +75,7 @@ final class ClockIcons {
         clocks.capsule(events.activity().color);
         ModuleLog.event("时钟联动","胶囊="+(events.activity().color!=0)+" 专注图标="+(focus!=Protocol.Symbol.NONE)+" 定位指示="+locationActive);
         if(!enabled())returns.clear();
-        for(ViewGroup row:rows){
+        for(ViewGroup row:rows.keySet()){
             row.requestLayout();
             for(int i=0;i<row.getChildCount();i++)row.getChildAt(i).invalidate();
         }
@@ -67,9 +86,12 @@ final class ClockIcons {
     private Class<?> notifications;
     private final RectF bounds=new RectF();
     private int contentsId,frameId,clockId,systemId,notificationId;
-    private final Set<ViewGroup> rows=Collections.newSetFromMap(new WeakHashMap<>());
+    // Visibility used for the last selection, which can differ from both
+    // adjacent pre-draws if the ROM temporarily hides the clock in layout.
+    private final Map<ViewGroup,Boolean> rows=new WeakHashMap<>();
     private final Set<ImageView> apps=Collections.newSetFromMap(new WeakHashMap<>());
     private final Map<ViewGroup,Protocol.BadgeReturn> returns=new WeakHashMap<>();
+    private final Map<ViewGroup,String> moved=new WeakHashMap<>();
     ClockIcons(StatusClock clocks){this.clocks=clocks;}
 
     void refresh(SharedPreferences prefs){
@@ -107,6 +129,50 @@ final class ClockIcons {
         return null;
     }
 
+    private final Rect visibleBounds=new Rect();
+    private boolean clockVisible(TextView time){
+        if(keyguard||time.length()==0||Color.alpha(time.getCurrentTextColor())==0
+                ||time.getWindowVisibility()!=View.VISIBLE||!time.isShown())return false;
+        for(View v=time;;){
+            if(v.getAlpha()<=.001f||v.getScaleX()==0||v.getScaleY()==0)return false;
+            if(!(v.getParent() instanceof View parent))break;
+            v=parent;
+        }
+        return !time.isLaidOut()||time.getGlobalVisibleRect(visibleBounds);
+    }
+    private void refreshVisibility(ViewGroup row,TextView time){
+        row.requestLayout();
+        time.invalidate();
+        for(ViewGroup layer:returns.keySet())
+            for(int i=0;i<layer.getChildCount();i++)layer.getChildAt(i).invalidate();
+    }
+    // Alpha and window changes need not run either strip's layout.
+    private final class Visibility implements View.OnAttachStateChangeListener,ViewTreeObserver.OnPreDrawListener {
+        final ViewGroup row;
+        final TextView time;
+        Visibility(ViewGroup row,TextView time){
+            this.row=row;this.time=time;
+            row.addOnAttachStateChangeListener(this);
+            if(row.isAttachedToWindow())onViewAttachedToWindow(row);
+        }
+        @Override public void onViewAttachedToWindow(View v){
+            v.getViewTreeObserver().addOnPreDrawListener(this);
+        }
+        @Override public void onViewDetachedFromWindow(View v){
+            ViewTreeObserver tree=v.getViewTreeObserver();
+            if(tree.isAlive())tree.removeOnPreDrawListener(this);
+        }
+        @Override public boolean onPreDraw(){
+            if(!enabled())return true;
+            boolean now=clockVisible(time);
+            if(!Objects.equals(rows.get(row),now)){
+                rows.put(row,now);
+                refreshVisibility(row,time);
+            }
+            return true;
+        }
+    }
+
     void installStatus(XposedInterface module,ClassLoader cl)throws Exception{
         Class<?> strip=Class.forName(Protocol.SYSTEM+".statusbar.phone.StatusIconContainer",false,cl);
         Class<?> type=Class.forName(Protocol.SYSTEM+".statusbar.StatusBarIconView",false,cl).asSubclass(ImageView.class);
@@ -123,7 +189,7 @@ final class ClockIcons {
         module.hook(set).intercept(chain->{
             Object result=chain.proceed();
             if(mask!=0&&chain.getThisObject() instanceof ImageView icon
-                    &&icon.getParent() instanceof ViewGroup row&&rows.contains(row)){
+                    &&icon.getParent() instanceof ViewGroup row&&rows.containsKey(row)){
                 try{
                     String name=(String)slot.invoke(icon);
                     if(name!=null&&(mask&ClockSlot.bit(name,events.vibrate()))!=0)row.requestLayout();
@@ -131,33 +197,58 @@ final class ClockIcons {
             }
             return result;
         });
-        // Omit one slot only during this container's layout. Never change the
-        // icon manager's visibility model or any other status/lockscreen row.
-        for(Method method:new Method[]{measure,layout})module.hook(method).intercept(chain->{
+        // ColorOS also posts updateStates outside onLayout. Reuse the last
+        // selection there without mutating the clock during an animation.
+        Method update=Match.instance(strip,true,"updateStates",void.class);
+        for(Method method:new Method[]{measure,layout,update})module.hook(method).intercept(chain->{
             ViewGroup row=(ViewGroup)chain.getThisObject();
             Set<String> exclusions=null;
-            String added=null;
+            String key=null;
+            int added=0;
             try{
                 ids(row);
-                if(systemId!=0&&row.getParent() instanceof View parent&&parent.getId()==systemId){
-                    if(rows.add(row))row.post(()->events.observeSettings(row.getContext()));
-                    if(glyphs)loadGlyphs(module,row);
-                    if(enabled()||active.containsKey(row)){
-                        TextView clock=clock(row);
-                        if(clock!=null&&clocks.supportsBadge(clock)){
-                            exclusions=ignoredSlots(row);
-                            String key=select(row,clock,type);
-                            if(key!=null&&exclusions.add(key))added=key;
+                if(method!=update&&systemId!=0&&row.getParent() instanceof View parent&&parent.getId()==systemId){
+                    TextView clock=clock(row);
+                    if(clock!=null&&clocks.supportsBadge(clock)){
+                        boolean shown=clockVisible(clock);
+                        if(rows.put(row,shown)==null){
+                            new Visibility(row,clock);
+                            row.post(()->events.observeSettings(row.getContext()));
                         }
+                        if(glyphs)loadGlyphs(module,row);
+                        if(enabled()||active.containsKey(row)||moved.containsKey(row))
+                            move(row,select(row,clock,type,shown));
                     }
+                }
+                key=moved.get(row);
+                if(key!=null){
+                    exclusions=ignoredSlots(row);
+                    added=ClockSlot.exclude(exclusions,key);
                 }
             }catch(Exception error){
                 clocks.diagnostics.error("时钟后图标",error);
                 android.util.Log.w("iOS27StatusBar","Clock icon: "+Match.reason(error));
             }
             try{return chain.proceed();}
-            finally{if(added!=null)exclusions.remove(added);}
+            finally{if(added!=0)ClockSlot.restore(exclusions,key,added);}
         });
+        // StatIconView can render its foreground before calling the base onDraw.
+        Class<?> stat=Match.owner(cl,"com.oplus.systemui.statusbar.widget.StatIconView").asSubclass(type);
+        module.hook(Match.instance(stat,true,"onDraw",void.class,Canvas.class)).intercept(chain->{
+            if(omit((ImageView)chain.getThisObject()))return null;
+            return chain.proceed();
+        });
+    }
+    private void move(ViewGroup row,String key){
+        String previous=key==null?moved.remove(row):moved.put(row,key);
+        if(!Objects.equals(previous,key))
+            for(int i=0;i<row.getChildCount();i++)row.getChildAt(i).invalidate();
+    }
+    private boolean omit(ImageView icon){
+        String key=moved.get(icon.getParent());
+        if(key==null)return false;
+        try{return ClockSlot.matches(key,(String)slot.invoke(icon));}
+        catch(ReflectiveOperationException|RuntimeException e){ModuleLog.error("时钟图标去重",e);return false;}
     }
 
     private static final class BadgeSpace {
@@ -208,19 +299,22 @@ final class ClockIcons {
     }
     void preview(android.content.Intent message){
         message.putExtra("focus",events.focus().name()).putExtra("capsule",events.activity().color);
-        for(ViewGroup row:rows){
+        for(ViewGroup row:rows.keySet()){
             if(!row.isShown())continue;
             TextView time=clock(row);
             if(time!=null&&time.isShown()&&time.length()>0&&time.length()<=24)
                 message.putExtra("time",time.getText().toString());
             int bits=0,other=0;
+            Boolean location=null;
             for(int i=0;i<row.getChildCount();i++){
                 if(!(row.getChildAt(i) instanceof ImageView icon))continue;
                 try{
                     String name=(String)slot.invoke(icon);
-                    if(name==null||!(boolean)visible.invoke(icon)||name.equals("vpn"))continue;
+                    if(name==null||name.equals("vpn"))continue;
                     int bit=ClockSlot.bit(name,events.vibrate());
-                    if(bit==ClockSlot.LOCATION.bit&&Boolean.FALSE.equals(locationActive))continue;
+                    boolean on=(boolean)visible.invoke(icon);
+                    if(bit==ClockSlot.LOCATION.bit)location=on;
+                    if(!on)continue;
                     boolean shown=icon.isShown()&&icon.getAlpha()>0&&(int)visibleState.invoke(icon)==0;
                     if(!shown&&(bit&mask)==0)continue;
                     Bitmap image=thumbnail(icon);
@@ -230,7 +324,7 @@ final class ClockIcons {
                     }else if(image!=null&&other<6)message.putExtra("other"+other++,image);
                 }catch(Exception ignored){ModuleLog.error("状态预览",ignored);}
             }
-            if(Boolean.TRUE.equals(locationActive))bits|=ClockSlot.LOCATION.bit;
+            if(ClockSlot.locationVisible(location,locationActive))bits|=ClockSlot.LOCATION.bit;
             message.putExtra("slots",bits);
             break;
         }
@@ -248,31 +342,35 @@ final class ClockIcons {
             break;
         }
     }
-    private String select(ViewGroup row,TextView clock,Class<?> type)throws Exception{
+    private String select(ViewGroup row,TextView clock,Class<?> type,boolean shown)throws Exception{
         Drawable[] drawables=clock.getCompoundDrawablesRelative();
         Badge old=drawables[2] instanceof Badge b?b:null;
         if(old==null&&drawables[2]!=null)return null;
         int best=0;
         String key=null;
         Drawable source=null;
-        boolean eligible=enabled()&&clock.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR&&clock.getVisibility()==View.VISIBLE;
+        boolean eligible=enabled()&&clock.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR&&shown;
         if(eligible){
+            Boolean location=null;
             for(int i=0;i<row.getChildCount();i++){
                 if(!(row.getChildAt(i) instanceof ImageView v)||!type.isInstance(v))continue;
                 String name=(String)slot.invoke(v);
                 if(name==null)continue;
                 int bit=ClockSlot.bit(name,events.vibrate());
-                if(bit==ClockSlot.LOCATION.bit&&Boolean.FALSE.equals(locationActive))continue;
                 // isIconVisible reads the model. isIconBlocked and ignored
                 // slots only describe the user's right-hand strip.
-                if(!ClockSlot.prefer(mask,best,bit)||!(boolean)visible.invoke(v))continue;
+                if(!ClockSlot.prefer(mask,best,bit))continue;
+                boolean on=(boolean)visible.invoke(v);
+                if(bit==ClockSlot.LOCATION.bit)location=on;
+                if(!on)continue;
                 Drawable d=v.getDrawable();
                 if((!glyphs||!ClockGlyph.available(ClockSlot.choose(bit,Protocol.Symbol.NONE,Protocol.Symbol.NONE)))
                         &&(d==null||d.getConstantState()==null||d.getIntrinsicHeight()<=0||d.getIntrinsicWidth()<=0))continue;
                 best=bit;source=d;key=name;
             }
             // Some ColorOS builds put the location view outside the standard strip.
-            if(best==0&&arrow!=null&&Boolean.TRUE.equals(locationActive)&&(mask&ClockSlot.LOCATION.bit)!=0){
+            if(best==0&&glyphs&&arrow!=null&&(mask&ClockSlot.LOCATION.bit)!=0
+                    &&ClockSlot.locationVisible(location,locationActive)){
                 best=ClockSlot.LOCATION.bit;
                 key="location";
             }
@@ -289,7 +387,7 @@ final class ClockIcons {
             int gap=clocks.inset(clock)+Math.round(2f*clock.getResources().getDisplayMetrics().density);
             space.width=width+gap+clock.getCompoundDrawablePadding();
             if(space.hidden){
-                if(best==ClockSlot.LOCATION.bit)key=null;
+                key=null;
                 if(old==null)return key;
                 drawables[2]=null;
             }else{
@@ -377,7 +475,7 @@ final class ClockIcons {
     }
 
     // A private copy follows the clock tint. The real drawable stays on the right.
-    private static final class Badge extends Drawable {
+    private final class Badge extends Drawable {
         final WeakReference<Drawable> source;
         final int size;
         final Drawable copy;
@@ -412,6 +510,7 @@ final class ClockIcons {
             transition.start();
         }
         @Override public void draw(Canvas canvas){
+            if(!clockVisible(clock))return;
             int color=clock.getCurrentTextColor();
             if(tint!=color)copy.setTint(tint=color);
             if(outgoing!=null){
@@ -478,13 +577,12 @@ final class ClockIcons {
         module.hook(draw).intercept(chain->{
             ImageView icon=(ImageView)chain.getThisObject();
             if(hideApps&&appRows.contains(icon.getParent()))return null;
-            if(glyphs&&arrow!=null&&icon.getParent() instanceof ViewGroup row&&rows.contains(row)){
+            if(omit(icon))return null;
+            if(glyphs&&arrow!=null&&icon.getParent() instanceof ViewGroup row&&rows.containsKey(row)){
                 try{
                     if("location".equals(slot.invoke(icon))&&(int)visibleState.invoke(icon)==0){
                         TextView clock=clock(icon);
-                        if(clock!=null&&clock.isShown()&&Color.alpha(clock.getCurrentTextColor())!=0){
-                            if(clock.getCompoundDrawablesRelative()[2] instanceof Badge badge
-                                    &&badge.symbol==Protocol.Symbol.ARROW)return null;
+                        if(clock!=null&&clockVisible(clock)){
                             float size=Math.min(Math.min(icon.getWidth(),icon.getHeight()),clock.getTextSize());
                             if(size>0){
                                 arrow.render((Canvas)chain.getArg(0),(icon.getWidth()-size)/2,(icon.getHeight()-size)/2,

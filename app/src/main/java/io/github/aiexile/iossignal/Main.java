@@ -136,6 +136,7 @@ public final class Main extends XposedModule {
                 .append("\n").append(clocks.report())
                 .append("\n布局设置  ").append(tuning.summary()).append('\n');
             lines.append("堆叠漫游入口调用=").append(roamSeen).append('\n');
+            lines.append("手势导航  ").append(navigation==null?"未加载":navigation.report()).append('\n');
             for(Map.Entry<String,String> item:hooks.entrySet()){
                 lines.append(item.getKey()).append("  ").append(item.getValue()).append('\n');
             }
@@ -215,7 +216,20 @@ public final class Main extends XposedModule {
     private Object state;
     private Method readState,writeState,getSlot,visibleState,appliedTint;
     private int signalId;
-    private final SharedPreferences.OnSharedPreferenceChangeListener listener=(p,k)->ui.post(this::refresh);
+    private final SharedPreferences.OnSharedPreferenceChangeListener listener=(p,k)->ui.post(()->{
+        if(k==null||Protocol.HANDLE_LENGTH.equals(k)||Protocol.HANDLE_BOTTOM.equals(k)){
+            refreshNavigation();
+            if(k!=null)return;
+        }
+        refresh();
+    });
+
+    private void refreshNavigation(){
+        if(navigation!=null)try{
+            navigation.resize(prefs.getInt(Protocol.HANDLE_LENGTH,Protocol.LENGTH_DEFAULT),
+                prefs.getInt(Protocol.HANDLE_BOTTOM,Protocol.BOTTOM_DEFAULT));
+        }catch(RuntimeException e){warn("读取横条尺寸",e);}
+    }
 
     private int fontWeight(Protocol.AppleFont font){
         return Protocol.AppleFont.resolve(prefs.getBoolean(font.enabled,false),prefs.getBoolean(font.custom,false),
@@ -331,7 +345,9 @@ public final class Main extends XposedModule {
         });
     }
     private void setupPlainModel(ClassLoader cl)throws Exception{
-        Class<?> owner=Match.owner(cl,"com.oplus.systemui.statusbar.pipeline.mobile.ui.view.OplusStatusBarMobileViewBinder$Os17Binding");
+        Class<?> owner;
+        try{owner=Match.owner(cl,"com.oplus.systemui.statusbar.pipeline.mobile.ui.view.OplusStatusBarMobileViewBinder$Os17Binding");}
+        catch(ClassNotFoundException legacy){setupImageModel(cl);return;}
         Class<?> model=Match.owner(cl,PKG+".statusbar.pipeline.mobile.domain.model.OplusNetworkTypeTextModel");
         Method bind=Match.instance(owner,true,"bindNetworkTypeText",void.class,model);
         Method getter=model.getMethod("getNetworkTypeText");
@@ -351,6 +367,35 @@ public final class Main extends XposedModule {
             }catch(Throwable ignored){ModuleLog.error("单排绑定",ignored);}
             return result;
         });
+    }
+    private int typeId,aloneId;
+    private void setupImageModel(ClassLoader cl)throws Exception{
+        Class<?> binder=Match.owner(cl,PKG+".common.ui.binder.IconViewBinder");
+        Class<?> icon=Match.owner(cl,PKG+".common.shared.model.Icon");
+        Class<?> resource=Match.owner(cl,icon.getName()+"$Resource").asSubclass(icon);
+        Method res=Match.instance(resource,true,"getRes",int.class);
+        Method bind=Match.instance(binder,true,"bind",void.class,icon,ImageView.class);
+        hook(bind).intercept(chain->{
+            Object result=chain.proceed();
+            if(Looper.myLooper()!=Looper.getMainLooper()||!(chain.getArg(1) instanceof ImageView image)
+                    ||image.getId()==View.NO_ID)return result;
+            var r=image.getResources();
+            if(typeId==0){
+                typeId=r.getIdentifier("mobile_type","id",PKG);
+                aloneId=r.getIdentifier("mobile_type_alone","id",PKG);
+            }
+            if(image.getId()==0||image.getId()!=typeId&&image.getId()!=aloneId)return result;
+            try{
+                Object model=chain.getArg(0);
+                int id=resource.isInstance(model)?(int)res.invoke(model):0;
+                plain.model(image,id==0?"":Protocol.imageLabel(r.getResourceEntryName(id)));
+            }catch(ReflectiveOperationException|RuntimeException e){
+                plain.model(image,"");
+                ModuleLog.error("图片制式绑定",e);
+            }
+            return result;
+        });
+        plain.imageBinding=true;
     }
     private void observeRat(Object model){
         if(getRat==null)return;
@@ -621,6 +666,35 @@ public final class Main extends XposedModule {
             if(host.isAttachedToWindow())try{applySpace(host);host.invalidate();}catch(Throwable ignored){ModuleLog.error("收窄恢复",ignored);}
         });
     }
+    private interface CloudSpan {
+        Object locate(View view,boolean scale)throws ReflectiveOperationException;
+    }
+    private static CloudSpan cloudSpan(Class<?> calculator,Class<?> pair)throws ReflectiveOperationException{
+        try{
+            Method span=calculator.getMethod("computeSeedlingHiddenLocation",View.class,boolean.class);
+            if(!Modifier.isStatic(span.getModifiers())||span.getReturnType()!=pair)
+                throw new NoSuchMethodException("cloud geometry");
+            return (view,scale)->span.invoke(null,view,scale);
+        }catch(NoSuchMethodException legacy){
+            // ColorOS 16 performs these two branches inside calculateIconTranslations.
+            Method find=calculator.getMethod("getScaledAncestorViewOrNull",View.class);
+            Class<?> ancestor=find.getReturnType();
+            Method fraction=ancestor.getMethod("getScaleFraction",boolean.class);
+            Method group=ancestor.getMethod("getScaledAncestorView");
+            Method pivot=ancestor.getMethod("getPivotXDirection");
+            Method scaled=calculator.getMethod("getLocationByScaledAncestorView",View.class,ViewGroup.class,
+                float.class,pivot.getReturnType());
+            Method normal=calculator.getMethod("getLocationByDefault",View.class);
+            if(fraction.getReturnType()!=float.class||group.getReturnType()!=ViewGroup.class||
+                normal.getReturnType()!=pair||scaled.getReturnType()!=pair||!Modifier.isStatic(find.getModifiers())||
+                !Modifier.isStatic(normal.getModifiers())||!Modifier.isStatic(scaled.getModifiers()))throw legacy;
+            return (view,scale)->{
+                Object parent=find.invoke(null,view);
+                if(parent==null)return normal.invoke(null,view);
+                return scaled.invoke(null,view,group.invoke(parent),fraction.invoke(parent,scale),pivot.invoke(parent));
+            };
+        }
+    }
     private void setupCloud(ClassLoader cl)throws Exception{
         String pkg="com.oplus.systemui.statusbar.seeding.";
         Class<?> owner=Class.forName(pkg+"OplusSeedlingCardController",false,cl);
@@ -632,11 +706,11 @@ public final class Main extends XposedModule {
         Class<?> iface=dispatcher.getType();
         Method areas=iface.getMethod("getHiddenAreas",location);
         Method scale=iface.getMethod("getLastShouldScale",location);
-        Method span=Class.forName(pkg+"ILocationCalculatorKt",false,cl)
-            .getMethod("computeSeedlingHiddenLocation",View.class,boolean.class);
-        Method first=span.getReturnType().getMethod("getFirst"),second=span.getReturnType().getMethod("getSecond");
+        Class<?> pairType=Class.forName("kotlin.Pair",false,cl);
+        CloudSpan span=cloudSpan(Class.forName(pkg+"ILocationCalculatorKt",false,cl),pairType);
+        Method first=pairType.getMethod("getFirst"),second=pairType.getMethod("getSecond");
         Method x=Class.forName(PKG+".statusbar.notification.stack.ViewState",false,cl).getMethod("getXTranslation");
-        if(!Modifier.isStatic(span.getModifiers())||x.getReturnType()!=float.class||
+        if(scale.getReturnType()!=boolean.class||x.getReturnType()!=float.class||
                 !List.class.isAssignableFrom(areas.getReturnType()))throw new NoSuchMethodException("cloud geometry");
         hook(calculate).intercept(chain->{
             Object result=chain.proceed();
@@ -650,7 +724,7 @@ public final class Main extends XposedModule {
                     Object dispatch=dispatcher.get(chain.getThisObject()),where=chain.getArg(0);
                     hidden=(List<?>)areas.invoke(dispatch,where);
                     if(hidden!=null&&!hidden.isEmpty()){
-                        Object pair=span.invoke(null,clock,scale.invoke(dispatch,where));
+                        Object pair=span.locate(clock,(boolean)scale.invoke(dispatch,where));
                         left=((Number)first.invoke(pair)).intValue();
                         right=((Number)second.invoke(pair)).intValue();
                     }
@@ -683,7 +757,7 @@ public final class Main extends XposedModule {
                     int tag=host.getResources().getIdentifier("status_bar_view_state_tag","id",PKG);
                     Object target=tag==0?null:host.getTag(tag);
                     if(target==null)continue;
-                    Object pair=span.invoke(null,container,scale.invoke(dispatch,where));
+                    Object pair=span.locate(container,(boolean)scale.invoke(dispatch,where));
                     int start=((Number)first.invoke(pair)).intValue(),end=((Number)second.invoke(pair)).intValue();
                     float factor=(end-start)/(float)container.getWidth();
                     if(!(factor>0&&factor<=2))continue;
@@ -891,7 +965,8 @@ public final class Main extends XposedModule {
         visibleState=Match.instance(type,false,"getVisibleState",int.class);
         Method draw=Match.instance(type,true,"dispatchDraw",void.class,Canvas.class);
         try{wifiOffset=Match.instance(type,false,"getTransXForCoord",float.class);}catch(Throwable ignored){ModuleLog.error("Wi-Fi 偏移接口",ignored);}
-        try{appliedTint=Match.instance(type,false,"getLastAppliedTint",int.class);}catch(Throwable e){warn("无线颜色接口",e);}
+        try{appliedTint=Match.instance(type,false,"getLastAppliedTint",int.class);}
+        catch(NoSuchMethodException legacy){hooks.put("无线颜色来源","系统图标着色");}
         try{
             iconType=Class.forName(PKG+".statusbar.StatusBarIconView",false,cl);
             decorColor=iconType.getDeclaredField("mDecorColor");
@@ -964,6 +1039,21 @@ public final class Main extends XposedModule {
             }catch(Throwable e){warn("下拉镜像",e);}
             return chain.proceed();
         });
+        // Unlike the two side containers, the dynamic group is itself the mirror
+        // source. Its direct draw(Canvas) skips the matrix normally applied by its parent.
+        hook(Match.instance(frame,true,"dispatchDraw",void.class,Canvas.class)).intercept(chain->{
+            if(tuning.iconsX()==0&&tuning.iconsY()==0)return chain.proceed();
+            Canvas canvas=(Canvas)chain.getArg(0);
+            int saved=0;
+            try{
+                if(source.invoke(chain.getThisObject()) instanceof View view){
+                    Matrix shift=icons.dynamicMirror(view);
+                    if(shift!=null){saved=canvas.save();canvas.concat(shift);}
+                }
+            }catch(ReflectiveOperationException|RuntimeException e){warn("动态图标镜像",e);}
+            try{return chain.proceed();}
+            finally{if(saved!=0)canvas.restoreToCount(saved);}
+        });
     }
     private void setupClockMotion(ClassLoader cl,boolean simple)throws Exception{
         Class<?> owner=Match.owner(cl,simple?"com.oplus.systemui.separate.OplusSimpleQSFakeController":
@@ -972,7 +1062,7 @@ public final class Main extends XposedModule {
                 Match.instance(owner,true,"updateElementTranslation",void.class);
         Field container=owner.getDeclaredField(simple?"fakeClockViewContainer":"fakeClockContainer");
         Field distance=owner.getDeclaredField(simple?"fakeToClockTranslationX":"clockTranslationX");
-        Field vertical=simple?owner.getDeclaredField("fakeToClockTranslationY"):null;
+        Field vertical=simple?clockVertical(owner):null;
         if(vertical!=null){
             if(vertical.getType()!=float.class||Modifier.isStatic(vertical.getModifiers()))
                 throw new NoSuchFieldException(vertical.getName());
@@ -990,7 +1080,7 @@ public final class Main extends XposedModule {
         hook(update).intercept(chain->{
             Object result=chain.proceed();
             boolean left=tuning.get(Tuning.Option.LEFT)!=0;
-            boolean baseline=simple&&tuning.get(Tuning.Option.SIZE)!=0;
+            boolean baseline=vertical!=null&&tuning.get(Tuning.Option.SIZE)!=0;
             if(!left&&!baseline)return result;
             try{
                 Object controller=simple?chain.getArg(0):chain.getThisObject();
@@ -1025,6 +1115,10 @@ public final class Main extends XposedModule {
             }catch(Throwable e){warn("时钟过渡",e);}
             return result;
         });
+    }
+    private static Field clockVertical(Class<?> owner){
+        try{return owner.getDeclaredField("fakeToClockTranslationY");}
+        catch(NoSuchFieldException horizontalOnly){return null;}
     }
     private void setupControlCenterClock(ClassLoader cl)throws Exception{
         // The separate control center translates its clock without calling
@@ -1129,6 +1223,7 @@ public final class Main extends XposedModule {
         });
         battery=b;b.start(inside,batteryWeight);
     }
+    private ImmersiveNavigation navigation;
     @Override public void onPackageReady(PackageReadyParam p){
         if(!PKG.equals(p.getPackageName()) || !PKG.equals(Application.getProcessName()) || !ready.compareAndSet(false,true))return;
         ui=new Handler(Looper.getMainLooper());
@@ -1153,12 +1248,21 @@ public final class Main extends XposedModule {
                     style=candidate;
                 }
             });
+            try{
+                if(prefs.getBoolean(Protocol.IMMERSIVE_NAV,false))
+                    install("沉浸式横条",cl,loader->{
+                        navigation=new ImmersiveNavigation(this,loader);
+                        refreshNavigation();
+                    });
+            }catch(RuntimeException e){warn("读取沉浸式横条设置",e);}
             batteryHook=install("电池布局",cl,this::setupBattery);
             install("状态栏时钟",cl,this::setupClock);
+            install("时钟字重",cl,loader->clocks.installWeight(this,loader));
             install("时钟显示诊断",cl,loader->clocks.diagnostics.installModel(this,loader));
             install("时钟区域诊断",cl,loader->clocks.diagnostics.installArea(this,loader));
             install("ColorOS 时钟测量",cl,loader->clocks.installMeasure(this,loader));
             install("时钟后图标",cl,loader->clockIcons.installStatus(this,loader));
+            install("锁屏隐藏时钟后图标",cl,loader->clockIcons.installKeyguard(this,loader));
             install("定位自动补位",cl,loader->clockIcons.installLocation(this,loader));
             install("时钟胶囊",cl,loader->clocks.installCapsule(this,loader));
             install("录屏状态",cl,loader->clockIcons.events.installRecording(this,loader));
@@ -1175,20 +1279,25 @@ public final class Main extends XposedModule {
             install("分离式时钟缩放",cl,loader->setupClockScale(loader,true));
             install("合并式时钟缩放",cl,loader->setupClockScale(loader,false));
             install("分离式控制中心时钟后图标",cl,this::setupControlCenterClock);
-            install("Compose 动态开关",cl,this::setupState);
-            textHook=install("制式文字",cl,this::setupText);
-            install("堆叠漫游 R",cl,this::setupRoaming);
             plainHook=install("单排信号",cl,this::setupPlain);
             if(plainHook)install("单排制式模型",cl,this::setupPlainModel);
-            arrowHook=install("流量箭头",cl,this::setupArrows);
+            boolean stacked=!icons.separateSlots();
+            if(stacked){
+                install("Compose 动态开关",cl,this::setupState);
+                textHook=install("制式文字",cl,this::setupText);
+                install("堆叠漫游 R",cl,this::setupRoaming);
+                arrowHook=install("流量箭头",cl,this::setupArrows);
+            }else hooks.put("信号布局","独立卡槽，未使用堆叠组件");
             wifiHook=install("Wi-Fi 角标",cl,this::setupWifi);
             if(wifiHook){
                 vpnHook=install("VPN 图标",cl,this::setupVpn);
                 if(vpnHook&&!install("VPN 状态",cl,this::setupSecurity))
                     hooks.put("VPN 状态来源","使用网络回调");
             }else hooks.put("VPN 合并","跳过 · 缺少 Wi-Fi 组件");
-            if((textHook&&getRat!=null)||wifiHook)mobileHook=install("双卡信号",cl,this::setupMobile);
-            else hooks.put("双卡信号","跳过 · 无制式模型或 Wi-Fi 组件");
+            if(stacked){
+                if((textHook&&getRat!=null)||wifiHook)mobileHook=install("双卡信号",cl,this::setupMobile);
+                else hooks.put("双卡信号","跳过 · 无制式模型或 Wi-Fi 组件");
+            }
             install("流体云避让",cl,this::setupCloud);
             if(mobileHook&&wifiHook&&wifiOffset!=null&&mobileOffset!=null)
                 install("切网占位",cl,this::setupHandover);

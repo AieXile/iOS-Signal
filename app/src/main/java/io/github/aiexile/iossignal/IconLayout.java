@@ -29,8 +29,10 @@ final class IconLayout {
         String prefix="com.oplus.systemui.statusbar.";
         wifi=Match.owner(cl,prefix+"phone.signal.widget.OplusModernStatusBarWifiView");
         mobile=Match.owner(cl,prefix+"phone.signal.widget.OplusModernStatusBarMobileView");
-        stacked=Match.owner(cl,prefix+"pipeline.shared.ui.view.OplusSingleBindableStatusBarComposeIconView");
+        try{stacked=Match.owner(cl,prefix+"pipeline.shared.ui.view.OplusSingleBindableStatusBarComposeIconView");}
+        catch(ClassNotFoundException legacy){stacked=null;}
     }
+    boolean separateSlots(){return mobile!=null&&stacked==null;}
     int count(){return rows.size();}
     float labelOffset(ViewGroup container,float density){
         WeakReference<Row> ref=rows.get(container);
@@ -82,19 +84,37 @@ final class IconLayout {
         Row row=ref==null?null:ref.get();
         if(row!=null&&row.listening)row.onPreDraw();
     }
+    Matrix dynamicMirror(View source){
+        for(WeakReference<Row> ref:rows.values()){
+            Row row=ref.get();
+            if(row!=null&&row.dynamic==source&&row.overlay.translated
+                    &&row.overlay.shift.equals(source.getAnimationMatrix()))return row.overlay.shift;
+        }
+        return null;
+    }
     void refresh(){
         for(WeakReference<Row> ref:rows.values()){
             Row row=ref.get();
             if(row!=null)row.refresh();
         }
     }
-    private static final class Transform {
+    static class Translation {
         final Matrix shift=new Matrix();
-        float sx,sy,scale=1;
         boolean translated;
+        void move(View view,float x,float y){
+            if(!translated&&x==0&&y==0)return;
+            Matrix current=view.getAnimationMatrix();
+            if(current!=null&&!current.isIdentity()&&(!translated||!current.equals(shift)))return;
+            if(x==0&&y==0){view.setAnimationMatrix(null);translated=false;return;}
+            shift.setTranslate(x,y);
+            if(!shift.equals(current))view.setAnimationMatrix(shift);
+            translated=true;
+        }
+    }
+    private static final class Transform extends Translation {
+        float sx,sy,scale=1;
         int frame;
-        void update(View view,float size,float x){update(view,size,x,0);}
-        void update(View view,float size,float x,float y){
+        void update(View view,float size,float x){
             if(scale!=1||size!=1){
                 // SystemUI can reapply its own ViewState during a network transition.
                 float xNow=view.getScaleX(),yNow=view.getScaleY();
@@ -105,30 +125,44 @@ final class IconLayout {
                 scale=size;
             }
             // Translation only. Scaling the animation matrix would multiply the ROM's X.
-            if(!translated&&x==0&&y==0)return;
-            Matrix current=view.getAnimationMatrix();
-            if(current!=null&&!current.isIdentity()&&(!translated||!current.equals(shift)))return;
-            if(x==0&&y==0){view.setAnimationMatrix(null);translated=false;return;}
-            shift.setTranslate(x,y);
-            if(!shift.equals(current))view.setAnimationMatrix(shift);
-            translated=true;
+            move(view,x,0);
         }
+    }
+    private static View dynamicGroup(View end){
+        int id=end.getResources().getIdentifier("dynamic_icon_group","id",Protocol.SYSTEM);
+        if(id==0)return null;
+        for(ViewParent p=end.getParent();p instanceof View v;p=v.getParent()){
+            if(named(v,"status_bar")){
+                View group=v.findViewById(id);
+                return group!=null&&group.getParent()==v?group:null;
+            }
+        }
+        return null;
     }
     private final class Row implements View.OnAttachStateChangeListener,ViewTreeObserver.OnPreDrawListener {
         final ViewGroup container,parent,root;
-        final View meter;
+        final View meter,end,dynamic;
         final boolean statusBar;
-        final Transform group=new Transform();
+        final Translation group=new Translation(),overlay=new Translation();
         final Map<View,Transform> applied=new WeakHashMap<>();
         int margin,frame;
         boolean listening,restoreClip;
         Row(ViewGroup container,ViewGroup parent,ViewGroup root,View meter){
             this.container=container;this.parent=parent;this.root=root;this.meter=meter;
             statusBar=root==parent&&meter!=null;
+            end=statusBar&&root.getParent() instanceof View v&&named(v,"status_bar_end_side_content")?v:root;
+            dynamic=end==root?null:dynamicGroup(end);
         }
         boolean sameRow(){
             return container.getParent()==parent&&(root==parent||parent.getParent()==root)
+                &&(end==root||root.getParent()==end)
                 &&(meter==null||meter.getParent()==root);
+        }
+        void moveRow(float x,float y){
+            // Ordinary slots and battery share the end-side layout. ColorOS places
+            // dynamic indicators and the privacy chip in a separate status bar child.
+            group.move(end,x,y);
+            if(dynamic!=null)overlay.move(dynamic,x,y);
         }
         boolean hasBattery(){return meter!=null&&meter.getVisibility()==View.VISIBLE&&meter.getWidth()>0;}
         public void onViewAttachedToWindow(View v){
@@ -158,7 +192,7 @@ final class IconLayout {
                 container.getViewTreeObserver().removeOnPreDrawListener(this);
             if(restoreClip){container.setClipChildren(true);restoreClip=false;}
             listening=false;
-            group.update(root,1,0,0);
+            moveRow(0,0);
             applied.forEach((view,t)->t.update(view,1,0));
             applied.clear();reserve(0);
         }
@@ -185,10 +219,8 @@ final class IconLayout {
                 }
                 // SystemIconFakeFrame draws the source even when its window is hidden.
                 float d=container.getResources().getDisplayMetrics().density;
-                // Only system_icons contains the full status row, including the battery.
-                // Move its common parent so native slot animations and clipping stay intact.
                 float dx=statusBar?tuning.iconsX()*d:0;
-                if(statusBar)group.update(root,1,dx,tuning.iconsY()*d);
+                if(statusBar)moveRow(dx,tuning.iconsY()*d);
                 if(container.getWidth()==0)return true;
                 frame++;
                 ViewGroup signal=null;
@@ -198,7 +230,7 @@ final class IconLayout {
                     View child=container.getChildAt(i);
                     if(wifi.isInstance(child)&&shown(child))wlan=child;
                     if(child instanceof ViewGroup group&&(mobile.isInstance(child)||
-                        stacked.isInstance(child)&&"stacked_mobile".equals(slot.invoke(child)))&&shown(child)){
+                        stacked!=null&&stacked.isInstance(child)&&"stacked_mobile".equals(slot.invoke(child)))&&shown(child)){
                         if(firstSignal<0)firstSignal=i;
                         signal=group;
                     }
@@ -214,17 +246,16 @@ final class IconLayout {
                     offset+=tuning.extra(WIFI,wlan.getWidth());
                     if(signal!=null)offset+=tuning.dp(SIGNAL_WIFI)*d;
                 }
-                if(signal!=null){
-                    place(signal,tuning.scale(SIGNAL),offset);
-                    offset+=tuning.extra(SIGNAL,signal.getWidth());
-                }
                 // Child order is stable while ColorOS animates X. Move the whole
                 // preceding group once, without changing its internal gaps or
                 // the measured width used for cloud avoidance.
                 int trim=firstSignal>0&&trimSignal.getAsBoolean()?tuning.signalStartTrim(d):0;
-                for(int i=0;i<container.getChildCount();i++){
+                for(int i=container.getChildCount()-1;i>=0;i--){
                     View v=container.getChildAt(i);
-                    if(v!=signal&&v!=wlan&&v.getVisibility()==View.VISIBLE&&v.getWidth()>0)
+                    if(v==signal||mobile.isInstance(v)&&shown(v)){
+                        place(v,tuning.scale(SIGNAL),offset);
+                        offset+=tuning.extra(SIGNAL,v.getWidth());
+                    }else if(v!=wlan&&v.getVisibility()==View.VISIBLE&&v.getWidth()>0)
                         place(v,1,i<firstSignal?offset-trim:offset);
                 }
                 for(Iterator<Map.Entry<View,Transform>> it=applied.entrySet().iterator();it.hasNext();){

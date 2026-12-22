@@ -19,9 +19,9 @@ final class StatusClock {
     private final WeakHashMap<TextView,Original> clocks=new WeakHashMap<>();
     private final Tuning tuning;
     private Method refreshWidth,headerWidth;
-    private Class<?> header;
+    private Class<?> header,status;
     private Field statusEnd,headerEnd;
-    private int sizeId,measureHits;
+    private int sizeId,measureHits,notificationAreaId,clockFrameId;
     private Resources measuring;
     private int capsuleColor;
     private boolean canDrawCapsule;
@@ -74,14 +74,50 @@ final class StatusClock {
     }
     StatusClock(Tuning tuning){this.tuning=tuning;}
 
+    void installWeight(XposedInterface module,ClassLoader loader)throws Exception{
+        Class<?> type=Match.owner(loader,Protocol.SYSTEM+".statusbar.policy.Clock");
+        Class<?> stat=Match.owner(loader,"com.oplus.systemui.statusbar.widget.StatClock").asSubclass(type);
+        Method setter;
+        try{setter=Match.instance(type,true,"setTypeface",void.class,Typeface.class);}
+        catch(NoSuchMethodException inherited){
+            // ColorOS 16 inherits TextView's setter. Reapply the face in onMeasure.
+            Match.instance(stat,true,"onMeasure",void.class,int.class,int.class);
+            return;
+        }
+        module.hook(setter).intercept(chain->{
+            if(Looper.myLooper()==Looper.getMainLooper()&&stat.isInstance(chain.getThisObject())){
+                Original saved=clocks.get(chain.getThisObject());
+                if(saved!=null&&saved.weight>0&&chain.getArg(0)!=saved.weighted){
+                    // Keep the latest ROM callback for when the slider returns to zero.
+                    saved.face=(Typeface)chain.getArg(0);
+                    return chain.proceed(new Object[]{saved.weighted});
+                }
+            }
+            return chain.proceed();
+        });
+    }
+
+    // The status bar's callback can supply a face with an existing wght axis.
+    // Start from the system family and set the axis as SystemTypefaceHelper does.
+    private static Typeface statusFace(int weight){
+        Paint paint=new Paint();
+        Typeface face=Typeface.create(Typeface.SANS_SERIF,weight,false);
+        paint.setTypeface(face);
+        try{
+            boolean applied=paint.setFontVariationSettings("'wght' "+weight);
+            ModuleLog.event("状态栏时钟","请求字重="+weight+" 可变字重轴="+applied);
+            if(applied&&paint.getTypeface()!=null)return paint.getTypeface();
+        }catch(RuntimeException e){ModuleLog.error("时钟可变字重",e);}
+        return face;
+    }
+
     // ColorOS writes stat_clock_size directly to TextPaint before measuring minutes.
     // Scope the override to the tagged clock, its Resources and this call stack.
     void installMeasure(XposedInterface module,ClassLoader loader)throws Exception{
         Class<?> type=Class.forName("com.oplus.systemui.statusbar.widget.StatClock",false,loader)
             .asSubclass(TextView.class);
         Method measure=Match.instance(type,true,"onMeasure",void.class,int.class,int.class);
-        refreshWidth=Match.instance(type,true,"refreshWidth",void.class);
-        refreshWidth.setAccessible(true);
+        refreshWidth=widthMethod(type);
         module.hook(Resources.class.getMethod("getDimensionPixelSize",int.class)).intercept(chain->{
             Resources active=measuring;
             if(active!=null&&active==chain.getThisObject()&&Looper.myLooper()==Looper.getMainLooper()
@@ -93,16 +129,27 @@ final class StatusClock {
         });
         statusEnd=paddingField(type,"paddingEnd");
         scoped(module,measure,true);
-        scoped(module,Match.instance(type,true,"reloadStatClockDimens",void.class));
+        status=type;
+        if(refreshWidth!=null)scoped(module,Match.instance(type,true,"reloadStatClockDimens",void.class));
+    }
+    private static Method widthMethod(Class<?> type){
+        try{
+            Method method=Match.instance(type,true,"refreshWidth",void.class);
+            method.setAccessible(true);
+            return method;
+        }catch(NoSuchMethodException measuredInLayout){return null;}
     }
     void installHeader(XposedInterface module,ClassLoader loader)throws Exception{
         Class<?> type=Match.owner(loader,"com.oplus.systemui.qs.widget.OplusQSClock").asSubclass(TextView.class);
-        headerWidth=Match.instance(type.getSuperclass(),true,"refreshWidth",void.class);
-        headerWidth.setAccessible(true);
+        headerWidth=widthMethod(type.getSuperclass());
         headerEnd=paddingField(type,"mPaddingEnd");
         // QsClock and SimpleQsClock both measure minutes through this base method.
-        scoped(module,Match.instance(type,true,"calculateMinutesTextWidth",float.class));
-        scoped(module,Match.instance(type,true,"reloadDimens",void.class));
+        if(headerWidth==null){
+            scoped(module,Match.instance(type,true,"calculateSecondTextMaxWidth",float.class));
+        }else{
+            scoped(module,Match.instance(type,true,"calculateMinutesTextWidth",float.class));
+            scoped(module,Match.instance(type,true,"reloadDimens",void.class));
+        }
         scoped(module,Match.instance(type,true,"onConfigurationChanged",void.class,Configuration.class));
         scoped(module,Match.instance(type,true,"onFinishInflate",void.class));
         scoped(module,Match.instance(type,true,"onMeasure",void.class,int.class,int.class),true);
@@ -219,12 +266,28 @@ final class StatusClock {
         }
         final int[] edges=new int[4];
         final boolean[] changed=new boolean[4];
+        final IconLayout.Translation notifications=new IconLayout.Translation();
         int edge(int i,int current,int value,float d){return edge(i,current,value,d,0);}
         int edge(int i,int current,int value,float d,int minimum){
             if(!changed[i])edges[i]=current;
             changed[i]=value!=0||minimum>0;
             return Math.max(minimum,value==0?edges[i]:Math.round(value*d/10f));
         }
+    }
+    private void alignNotifications(TextView clock,Original saved){
+        // StatClock measures both horizontal paddings into its width. LinearLayout
+        // already places the next child there, including the badge and trailing gap.
+        float dy=Tuning.clockCenterY(clock.getPaddingTop()-saved.edges[1],clock.getPaddingBottom()-saved.edges[3]);
+        if(dy==0&&!saved.notifications.translated)return;
+        if(notificationAreaId==0){
+            Resources r=clock.getResources();
+            clockFrameId=r.getIdentifier("clock_for_fake","id",Protocol.SYSTEM);
+            notificationAreaId=r.getIdentifier("notification_icon_area","id",Protocol.SYSTEM);
+        }
+        if(clockFrameId==0||notificationAreaId==0||!(clock.getParent() instanceof View frame)
+                ||frame.getId()!=clockFrameId||!(frame.getParent() instanceof View start))return;
+        View area=start.findViewById(notificationAreaId);
+        if(area!=null)saved.notifications.move(area,0,dy);
     }
     void apply(TextView clock){
         Original saved=clocks.get(clock);
@@ -233,15 +296,18 @@ final class StatusClock {
         float oldSize=clock.getTextSize();
         boolean qs=header!=null&&header.isInstance(clock);
         Method width=qs?headerWidth:refreshWidth;
-        boolean colorClock=width!=null&&width.getDeclaringClass().isInstance(clock);
+        boolean colorClock=qs||status!=null&&status.isInstance(clock);
         int weight=tuning.get(WEIGHT);
         boolean changed=weight!=saved.weight;
         if(weight!=saved.weight){
             if(saved.weight==0)saved.face=clock.getTypeface();
-            saved.weighted=weight==0?saved.face:Typeface.create(saved.face,weight,false);
+            saved.weighted=weight==0?saved.face:qs?Typeface.create(saved.face,weight,false):statusFace(weight);
             saved.weight=weight;
             clock.setTypeface(saved.weighted);
-        }else if(weight>0&&clock.getTypeface()!=saved.weighted)clock.setTypeface(saved.weighted);
+        }else if(weight>0&&clock.getTypeface()!=saved.weighted){
+            clock.setTypeface(saved.weighted);
+            changed=true;
+        }
         if(!saved.systemDimensions){
             if(tuning.get(SIZE)!=0){
                 if(saved.size==0)saved.size=clock.getTextSize();
@@ -263,6 +329,7 @@ final class StatusClock {
                 clock.setPadding(l,t,r,b);
                 changed=true;
             }
+            if(!qs)alignNotifications(clock,saved);
             if(colorClock){
                 boolean ltr=clock.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR;
                 changed|=saved.syncEnd(clock,qs?headerEnd:statusEnd,qs,ltr&&tuning.get(LEFT)!=0,
@@ -270,7 +337,7 @@ final class StatusClock {
             }
         }
         if(changed||oldSize!=clock.getTextSize()){
-            if(colorClock)try{width.invoke(clock);}catch(ReflectiveOperationException ignored){ModuleLog.error("时钟宽度",ignored);}
+            if(colorClock&&width!=null)try{width.invoke(clock);}catch(ReflectiveOperationException ignored){ModuleLog.error("时钟宽度",ignored);}
             clock.requestLayout();
             clock.invalidate();
         }

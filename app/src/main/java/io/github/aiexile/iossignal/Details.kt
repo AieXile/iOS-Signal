@@ -41,7 +41,22 @@ internal fun LazyListScope.aboutItems(panel: Panel) {
                 }
                 Label(panel.getString(R.string.title),22,bold = true)
                 Label("v${Protocol.VERSION}   ·   LSPosed 模块",14,colors.accent,true)
-                Note(panel.getString(R.string.about))
+                Label(panel.getString(R.string.about_intro),14,colors.sub,center = true)
+                Divider()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Label("作者",14,colors.sub,modifier = Modifier.weight(1f))
+                    Label("AieXile",14,bold = true)
+                }
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "打开 GitHub 项目") {
+                    panel.openWebLink(Releases.PROJECT_URL)
+                }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Label("项目地址",14,colors.sub)
+                    androidx.compose.foundation.text.BasicText(Releases.PROJECT_URL.removePrefix("https://"),
+                        Modifier.weight(1f), style = androidx.compose.ui.text.TextStyle(
+                            colors.accent,13.sp,textAlign = TextAlign.End))
+                    Symbol(Art.Next,colors.accent,16.dp)
+                }
                 Action("检测更新",Modifier.fillMaxWidth(),true) { panel.checkRelease(true) }
             }
         }
@@ -92,7 +107,6 @@ internal fun LazyListScope.aboutItems(panel: Panel) {
         }
     }
     item { Action("收集适配信息",Modifier.fillMaxWidth()) { panel.diagnostics() } }
-    item { Note("液态玻璃组件源自 Kyant0 / AndroidLiquidGlass · Apache 2.0",Modifier.padding(horizontal = 10.dp)) }
 }
 
 internal class Details : Screen() {

@@ -4,6 +4,12 @@ final class Protocol {
     static final String APP="io.github.aiexile.iossignal", SYSTEM="com.android.systemui",
         RESPONSE=APP+".DIAGNOSTIC", CHANNEL="assistant_status", VERSION="5.0.27";
     static final String APPLE_RAT="apple_rat", APPLE_BATTERY="apple_battery", PREVIEW=APP+".PREVIEW", SESSION="preview_session";
+    static final String IMMERSIVE_NAV="immersive_nav";
+    static final String HANDLE_LENGTH="handle_length_dp", HANDLE_BOTTOM="handle_bottom_tenths";
+    static final int LENGTH_MIN=40, LENGTH_MAX=200, LENGTH_DEFAULT=92;
+    static final int BOTTOM_MIN=0, BOTTOM_MAX=120, BOTTOM_DEFAULT=22;
+    static int handleLength(int dp){return Math.max(LENGTH_MIN,Math.min(LENGTH_MAX,dp));}
+    static int handleBottom(int tenths){return Math.max(BOTTOM_MIN,Math.min(BOTTOM_MAX,tenths));}
     static final int WEIGHT_MIN=100, WEIGHT_MAX=900, REGULAR=400;
     static final int SUMMARY_LIMIT=12500, CLOCK_LIMIT=24000;
     static final int MODULE_LIMIT=96000;
@@ -83,6 +89,28 @@ final class Protocol {
         }
         static boolean prefer(int mask,int current,int candidate){
             return (mask&candidate)!=0&&(current==0||candidate<current);
+        }
+        // setIconVisibility is a request, and can even be a no-op. Only use
+        // it for ROMs that have no location slot in the main icon strip.
+        static boolean locationVisible(Boolean model,Boolean request){
+            return model!=null?model:Boolean.TRUE.equals(request);
+        }
+        // Both names can represent the same ringer indication. Remember only
+        // additions owned by this call, including when layout nests updateStates.
+        static String alias(String slot){
+            return "volume".equals(slot)?"mute":"mute".equals(slot)?"volume":null;
+        }
+        static boolean matches(String moved,String slot){
+            return moved!=null&&slot!=null&&(slot.equals(moved)||slot.equals(alias(moved)));
+        }
+        static int exclude(java.util.Set<String> ignored,String moved){
+            if(moved==null)return 0;
+            String other=alias(moved);
+            return (ignored.add(moved)?1:0)|(other!=null&&ignored.add(other)?2:0);
+        }
+        static void restore(java.util.Set<String> ignored,String moved,int added){
+            if((added&1)!=0)ignored.remove(moved);
+            if((added&2)!=0)ignored.remove(alias(moved));
         }
         private static final ClockSlot[] ORDER=values();
         static Symbol choose(int best,Symbol focus,Symbol custom){
@@ -177,6 +205,26 @@ final class Protocol {
             case "LTE+" -> "4G+";
             case "5G-A" -> "5GA";
             case "5G++" -> "5G+";
+            default -> "";
+        };
+    }
+    // ColorOS 16 binds the network type as an Icon.Resource per SIM.
+    static String imageLabel(String name){
+        return switch(name){
+            case "stat_signal_connected_4g_lte_big","stat_signal_connected_soft_4g_lte_big",
+                 "stat_signal_connected_lte_big","stat_signal_connected_soft_lte_big",
+                 "stat_signal_connected_big_4g","stat_signal_connected_4_5g_lte_big",
+                 "stat_sys_data_fully_connected_tmo_4g_lte","stat_sys_data_fully_connected_sprint_lte" -> "4G";
+            case "stat_signal_connected_4gp_lte_big","stat_signal_connected_soft_4gp_lte_big",
+                 "stat_signal_connected_lte_plus_big","stat_signal_connected_soft_lte_plus_big",
+                 "stat_signal_connected_big_4g_plus","stat_signal_connected_4_5g_plus",
+                 "stat_sys_data_fully_connected_tmo_4g_plus_lte" -> "4G+";
+            case "stat_signal_connected_5g","stat_signal_connected_soft_5g","stat_signal_connected_big_5g",
+                 "stat_sys_data_fully_connected_5_dot_5g","stat_sys_data_fully_connected_5g_e",
+                 "stat_sys_data_fully_connected_5g_uc","stat_sys_data_fully_connected_5g_uwb_global",
+                 "stat_sys_data_fully_connected_sprint_5g","stat_sys_data_fully_connected_tmo_5g" -> "5G";
+            case "stat_sys_data_fully_connected_5g_plus","stat_sys_data_fully_connected_5g_plus_plus" -> "5G+";
+            case "stat_sys_data_fully_connected_5g_a" -> "5GA";
             default -> "";
         };
     }

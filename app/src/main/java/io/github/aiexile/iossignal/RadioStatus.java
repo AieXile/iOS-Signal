@@ -18,8 +18,10 @@ final class RadioStatus {
             }
             TelephonyManager phone=context.getSystemService(TelephonyManager.class);
             if(phone==null||phone.getActiveModemCount()==0)return;
+            boolean canRead=context.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE)
+                ==android.content.pm.PackageManager.PERMISSION_GRANTED;
             ArrayList<TelephonyManager> sims=new ArrayList<>();
-            try{
+            if(canRead)try{
                 SubscriptionManager subs=context.getSystemService(SubscriptionManager.class);
                 var list=subs.getActiveSubscriptionInfoList();
                 if(list!=null)for(SubscriptionInfo sim:list){
@@ -42,7 +44,7 @@ final class RadioStatus {
                     SignalStrength strength=sim.getSignalStrength();
                     if(strength!=null)data.putInt("level"+i,strength.getLevel());
                 }catch(RuntimeException ignored){ModuleLog.error("信号等级",ignored);}
-                try{
+                if(canRead)try{
                     ServiceState state=sim.getServiceState();
                     if(state!=null&&state.getState()!=ServiceState.STATE_IN_SERVICE&&sim.getDataState()!=TelephonyManager.DATA_CONNECTED)
                         data.putInt("level"+i,-2);
@@ -51,7 +53,7 @@ final class RadioStatus {
             TelephonyManager primary=sims.get(0);
             try{data.putBoolean("roaming",primary.isNetworkRoaming());}catch(RuntimeException ignored){ModuleLog.error("漫游采样",ignored);}
             try{data.putInt("traffic",primary.getDataActivity());}catch(RuntimeException ignored){ModuleLog.error("数据活动",ignored);}
-            try{
+            if(canRead)try{
                 String label=switch(primary.getDataNetworkType()){
                     case TelephonyManager.NETWORK_TYPE_LTE -> "4G";
                     case TelephonyManager.NETWORK_TYPE_NR -> "5G";

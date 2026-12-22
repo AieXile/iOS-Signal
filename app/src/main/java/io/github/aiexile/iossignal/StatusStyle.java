@@ -19,6 +19,7 @@ final class StatusStyle {
     private final AtomicInteger hits=new AtomicInteger();
     private Resources icons;
     private int total;
+    private boolean imageTypes;
     private volatile boolean active;
     private volatile String error="";
     private record Entry(int local,String name,AtomicInteger replacements){
@@ -56,6 +57,9 @@ final class StatusStyle {
             }catch(Exception unavailable){
                 icons=context.getPackageManager().getResourcesForApplication(Protocol.APP);
             }
+            imageTypes=host.getIdentifier("mobile_type","id",Protocol.SYSTEM)!=0
+                &&host.getIdentifier("mobile_roaming","id",Protocol.SYSTEM)!=0
+                &&host.getIdentifier("mobile_type_text","id",Protocol.SYSTEM)==0;
             index(host,R.drawable.class,"drawable","stat_");
             index(host,R.dimen.class,"dimen","");
             index(host,R.string.class,"string","oplus_status_bar_wifi_");
@@ -86,12 +90,23 @@ final class StatusStyle {
         for(Field field:fields.getFields()){
             String name=field.getName();
             if(field.getType()!=int.class||!name.startsWith(prefix))continue;
+            String target=name;
+            if(imageTypes){
+                // Keep the real type and roaming drawables. PlainMobile masks them
+                // reversibly, even when the user toggles small text without restarting.
+                if(name.startsWith("stat_signal_connected_")||name.startsWith("stat_sys_data_fully_connected_")
+                    ||name.equals("stat_signal_roma_lte")||name.equals("stat_signal_soft_roma_lte"))continue;
+                // This layout has image badges and independent SIMs, no stacked slots.
+                if(name.contains("_signal_stacked_")||name.equals("stat_signal_wifi_double_os17")
+                    ||name.startsWith("oplus_status_bar_wifi_")||name.equals("status_bar_wifi_left_text_margin_end"))continue;
+                if(name.endsWith("_os17"))target=name.substring(0,name.length()-5);
+            }
             total++;
-            int id=host.getIdentifier(name,type,Protocol.SYSTEM);
+            int id=host.getIdentifier(target,type,Protocol.SYSTEM);
             int local=field.getInt(null);
             String key=":"+type+"/"+name;
             if(id!=0&&(Protocol.APP+key).equals(icons.getResourceName(local)))
-                entries.put(id,new Entry(local,Protocol.SYSTEM+key));
+                entries.put(id,new Entry(local,Protocol.SYSTEM+":"+type+"/"+target));
         }
     }
 
@@ -196,6 +211,6 @@ final class StatusStyle {
         return out.toString();
     }
     String report(){
-        return summary()+"  替换次数="+hits.get()+(active&&!error.isEmpty()?"  "+error:"");
+        return summary()+(imageTypes?"  图片制式布局":"")+"  替换次数="+hits.get()+(active&&!error.isEmpty()?"  "+error:"");
     }
 }

@@ -12,6 +12,7 @@ final class LayoutReport {
     static final Set<String> ids=Set.of("status_bar","status_bar_contents","clock_for_fake","clock",
         "oplus_qs_clock","qs_footer_clock","notificationIcons","statusIcons","system_icons","quick_qs_status_icons",
         "status_bar_end_side_container_for_fake","status_bar_start_side_content","status_bar_dot","compose_view",
+        "notification_icon_area","status_bar_end_side_content","dynamic_icon_group",
         "wifi_group","wifi_combo","wifi_signal","wifi_in","wifi_out","wifi_inout","mobile_combo","mobile_signal",
         "mobile_group","mobile_in","mobile_out","mobile_inout","mobile_type","mobile_type_text","mobile_type_image",
         "mobile_roaming_text","mobile_roaming_large","mobile_roaming","mobile_roaming_updated","mobile_roaming_space",

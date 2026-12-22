@@ -1,8 +1,13 @@
 package io.github.aiexile.iossignal;
 
 import android.content.*;
+import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.*;
+import android.view.View;
+import android.widget.CheckBox;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -20,7 +25,7 @@ final class Presets {
     private final Tuning current=new Tuning();
     private SharedPreferences library,settings;
     int tab;
-    boolean fetching,uploading,loaded,modern,ratSupported,admin;
+    boolean fetching,uploading,loaded,modern,ratSupported,admin,settingsSupported;
     private static final String STAR_DIRTY="pendingStars";
     private String pendingFile;
     String feedError="";
@@ -110,39 +115,141 @@ final class Presets {
         Preset p=new Preset(name,author,Build.MODEL,DeviceNames.system(),dpi());
         p.market=host.device();
         for(Option o:Option.values())p.values.put(o,current.get(o));
+        if(settings!=null)p.settings.putAll(Preset.snapshotSettings(settings));
         return p;
     }
     void review(Preset p){
         if(!readSettings()){host.toast("请检查 LSPosed 连接和系统界面作用域");return;}
-        StringBuilder changes=new StringBuilder();
-        if(!same(p)||p.dpi!=dpi())changes.append("机型或显示密度与当前设备不同，效果可能有差异。\n\n");
+        EnumSet<Option> layout=EnumSet.noneOf(Option.class);
+        LinkedHashSet<String> display=new LinkedHashSet<>();
+        boolean warning=!same(p)||p.dpi!=dpi();
         int count=0;
         for(Option o:p.values.keySet()){
             int next=p.values.get(o);
             if(current.get(o)==next)continue;
             count++;
-            changes.append(o.title).append("  ").append(o.display(current.get(o))).append(" → ").append(o.display(next)).append('\n');
+            layout.add(o);
         }
-        if(count==0){host.toast("当前布局与预设一致");return;}
-        changes.append("\n自动备份当前布局，可在「我的」恢复。");
-        if(p.id>0)changes.append("\n应用成功后将向社区发送预设编号和随机事件编号，用于统计使用次数。");
-        host.confirm("应用「"+p.name+"」？",changes.toString(),"应用",()->applyPreset(p));
+        Map<String,Object> beforeSettings=Collections.emptyMap();
+        if(!p.settings.isEmpty()){
+            beforeSettings=Preset.snapshotSettings(settings);
+            for(Map.Entry<String,Object> entry:p.settings.entrySet())if(!entry.getValue().equals(beforeSettings.get(entry.getKey()))){
+                count++;
+                display.add(entry.getKey());
+            }
+        }
+        if(count==0){host.toast("当前设置与预设一致");return;}
+        Selection selection=new Selection(p,layout,display,warning,beforeSettings);
+        host.confirm("选择应用内容","应用已选",()->applyPreset(p,selection),selection.summary,selection.view);
     }
-    private void applyPreset(Preset p){
+    private final class Selection {
+        final LinearLayout view=new LinearLayout(host);
+        final TextView summary=new TextView(host);
+        final EnumMap<Option,CheckBox> layout=new EnumMap<>(Option.class);
+        final LinkedHashMap<String,CheckBox> display=new LinkedHashMap<>();
+        final Preset preset;
+        final Map<String,Object> beforeSettings;
+        final boolean warning;
+        Selection(Preset p,EnumSet<Option> options,Set<String> settings,boolean warning,Map<String,Object> beforeSettings){
+            preset=p;
+            this.warning=warning;
+            this.beforeSettings=beforeSettings;
+            view.setOrientation(LinearLayout.VERTICAL);
+            view.setPadding(0,dp(4),0,dp(4));
+            summary.setTextSize(14);
+            summary.setTextColor(0xff666666);
+            summary.setPadding(0,0,0,0);
+            CheckBox pending=null;
+            for(Option option:options){
+                CheckBox box=check(option.title+"  "+option.display(p.values.get(option)));
+                layout.put(option,box);
+                if(pending==null)pending=box;else{pair(pending,box);pending=null;}
+            }
+            for(String key:settings){
+                CheckBox box=check(Preset.settingTitle(key)+"  "+Preset.settingText(key,p.settings.get(key)));
+                display.put(key,box);
+                if(pending==null)pending=box;else{pair(pending,box);pending=null;}
+            }
+            if(pending!=null)pair(pending,null);
+            refreshSummary();
+        }
+        private CheckBox check(String text){
+            CheckBox box=new CheckBox(host);
+            box.setText(text);box.setTextSize(11);box.setSingleLine(true);box.setMaxLines(1);
+            box.setIncludeFontPadding(false);box.setMinHeight(0);box.setMinimumHeight(0);
+            int accent=host.appearance.getPalette().accentArgb();
+            int sub=host.appearance.getPalette().subArgb();
+            box.setTextColor(accent);
+            box.setButtonTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
+                new int[]{accent,sub}));
+            box.setPadding(0,dp(5),dp(3),dp(5));box.setChecked(true);
+            box.setOnCheckedChangeListener((button,checked)->{
+                button.setTextColor(checked?accent:sub);
+                refreshSummary();
+            });
+            view.addView(box,new LinearLayout.LayoutParams(-1,-2));
+            box.setVisibility(View.GONE);
+            return box;
+        }
+        private void pair(CheckBox first,CheckBox second){
+            view.removeView(first);
+            if(second!=null)view.removeView(second);
+            LinearLayout row=new LinearLayout(host);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setWeightSum(2f);
+            LinearLayout.LayoutParams firstParams=new LinearLayout.LayoutParams(0,-2,1f);
+            firstParams.setMargins(0,dp(2),0,dp(2));
+            row.addView(first,firstParams);
+            if(second!=null){
+                LinearLayout.LayoutParams secondParams=new LinearLayout.LayoutParams(0,-2,1f);
+                secondParams.setMargins(0,dp(2),0,dp(2));
+                row.addView(second,secondParams);
+            }
+            else row.addView(new View(host),new LinearLayout.LayoutParams(0,-2,1f));
+            view.addView(row,new LinearLayout.LayoutParams(-1,-2));
+            first.setVisibility(View.VISIBLE);
+            if(second!=null)second.setVisibility(View.VISIBLE);
+        }
+        private int dp(float value){
+            return Math.round(value*host.getResources().getDisplayMetrics().density);
+        }
+        private void refreshSummary(){
+            StringBuilder text=new StringBuilder();
+            if(warning)text.append("机型或显示密度与当前设备不同，效果可能有差异。\n\n");
+            for(Map.Entry<Option,CheckBox> entry:layout.entrySet())if(entry.getValue().isChecked()){
+                Option option=entry.getKey();
+                text.append(option.title).append("  ").append(option.display(current.get(option))).append(" → ")
+                    .append(option.display(preset.values.get(option))).append('\n');
+            }
+            for(Map.Entry<String,CheckBox> entry:display.entrySet())if(entry.getValue().isChecked()){
+                String key=entry.getKey();
+                text.append(Preset.settingTitle(key)).append("  ")
+                    .append(Preset.settingText(key,beforeSettings.get(key))).append(" → ")
+                    .append(Preset.settingText(key,preset.settings.get(key))).append('\n');
+            }
+            if(text.length()==0)text.append("未选择任何内容");
+            summary.setText(text.toString());
+        }
+    }
+    private void applyPreset(Preset p,Selection selection){
         if(!readSettings()){host.toast("未连接 LSPosed");return;}
         try{
-            if(p.values.entrySet().stream().allMatch(e->current.get(e.getKey())==e.getValue())){
-                host.toast("当前布局与预设一致");return;
-            }
+            EnumSet<Option> chosen=EnumSet.noneOf(Option.class);
+            for(Map.Entry<Option,CheckBox> entry:selection.layout.entrySet())if(entry.getValue().isChecked())chosen.add(entry.getKey());
+            LinkedHashMap<String,Object> chosenSettings=new LinkedHashMap<>();
+            for(Map.Entry<String,CheckBox> entry:selection.display.entrySet())if(entry.getValue().isChecked())chosenSettings.put(entry.getKey(),p.settings.get(entry.getKey()));
+            if(chosen.isEmpty()&&chosenSettings.isEmpty()){host.toast("没有选择任何内容");return;}
             List<Preset> history=items(HISTORY);
             history.add(0,snapshot(new SimpleDateFormat("MM-dd HH:mm:ss",Locale.CHINA).format(new Date()),"自动备份"));
             if(!save(HISTORY,history.subList(0,Math.min(5,history.size())))){host.toast("备份失败，未应用预设");return;}
             SharedPreferences.Editor editor=settings.edit();
-            for(Option o:p.values.keySet())if(current.get(o)!=p.values.get(o))editor.putInt(o.key,p.values.get(o));
-            boolean size=p.values.containsKey(Option.SIZE)&&current.get(Option.SIZE)!=p.values.get(Option.SIZE);
+            for(Option o:chosen)editor.putInt(o.key,p.values.get(o));
+            Preset.writeSettings(editor,chosenSettings);
+            boolean size=chosen.contains(Option.SIZE);
             if(!editor.commit()){host.toast("未能保存布局，请检查 LSPosed 连接");return;}
-            ModuleLog.event("预设","应用成功 参数数="+p.values.size());
-            if(p.id>0)recordUse(p);
+            ModuleLog.event("预设","应用成功 布局="+chosen.size()+" 显示="+chosenSettings.size());
+            if(p.id>0&&!chosen.isEmpty())recordUse(p);
             host.refreshPage();render();
             host.toast(size?"已应用。若字号未刷新，请完成所有调整后再重启一次系统界面。":"已应用，原布局已备份");
         }catch(JSONException|RuntimeException e){ModuleLog.error("应用预设",e);host.toast("未能应用预设，请检查备份和 LSPosed 连接");}
@@ -221,10 +328,11 @@ final class Presets {
         if(!readSettings()){host.toast("请先连接 LSPosed 并勾选系统界面");return null;}
         return original==null?snapshot("日常布局","匿名"):snapshot(original.name,original.author);
     }
-    boolean publish(Preset preset,Preset original,String title,String by){
+    boolean publish(Preset preset,Preset original,String title,String by,boolean includeSettings){
         if(uploading||fetching){host.toast("请稍后重试");return false;}
+        if(includeSettings&&!settingsSupported){host.toast("请刷新社区后重试");return false;}
         try{
-            JSONObject data=preset.submission(modern,title.isEmpty()?preset.name:title,by);
+            JSONObject data=preset.submission(modern,includeSettings,title.isEmpty()?preset.name:title,by);
             if(!ratSupported){
                 if(preset.values.getOrDefault(Option.RAT,100)!=100)throw new JSONException("RAT");
                 data.getJSONObject("values").remove(Option.RAT.name());
@@ -239,6 +347,7 @@ final class Presets {
         c.setConnectTimeout(8000);c.setReadTimeout(12000);
         c.setInstanceFollowRedirects(false);c.setUseCaches(false);
         c.setRequestProperty("X-Preset-Format","3");
+        c.setRequestProperty("X-Preset-Schema","2");
         return c;
     }
     private record Reply(int status,JSONObject data){}
@@ -351,7 +460,7 @@ final class Presets {
                 if(host.isDestroyed())return;
                 fetching=false;feedError=result;
                 if(feed!=null)try{
-                    modern=feed.modern();ratSupported=feed.rat();
+                    modern=feed.modern();ratSupported=feed.rat();settingsSupported=feed.settings();
                     admin=feed.admin();
                     if(modern&&library.contains(FAVORITES)){
                         List<Preset> stars=items(FAVORITES);

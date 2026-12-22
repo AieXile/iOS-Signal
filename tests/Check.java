@@ -99,6 +99,13 @@ public class Check {
         t.read(o->o.initial);
         t.set(SIZE,150);t.set(LEFT,80);
         if(t.clockPixels(3.5f)!=53||t.clockPixels(3.3125f)!=50)throw new AssertionError("clock measurement");
+        for(float density:new float[]{3.5f,3.3125f}){
+            int top=Math.round(2.7f*density),bottom=Math.round(5.7f*density);
+            if(Tuning.clockCenterY(top,0)!=top*.5f||Tuning.clockCenterY(0,bottom)!=-bottom*.5f||
+                Tuning.clockCenterY(top,top)!=0||Tuning.clockCenterY(0,0)!=0||
+                Tuning.clockCenterY(top-2,bottom-1)!=(top-bottom-1)*.5f)
+                throw new AssertionError("notification alignment "+density);
+        }
         for(float density:new float[]{3.5f,3.3125f})for(int size:new int[]{100,130,150,180,300}){
             t.set(SIZE,size);
             float status=t.clockPixels(density),footer=Math.round(13*density),ratio=status/footer;
@@ -194,6 +201,32 @@ public class Check {
             throw new AssertionError("clock icon spacing and padding restoration");
         String[] slots={"zen","volume","mute","alarm_clock","headset","nfc","bluetooth","location","wifi"};
         int[] bits={1,2,2,8,16,32,64,128,0};
+        String[] targets={"location","volume","mute","zen"};
+        for(Boolean request:new Boolean[]{null,false,true}){
+            if(!Protocol.ClockSlot.locationVisible(true,request)
+                    ||Protocol.ClockSlot.locationVisible(false,request)
+                    ||Protocol.ClockSlot.locationVisible(null,request)!=Boolean.TRUE.equals(request))
+                throw new AssertionError("location slot vs stale controller request "+request);
+        }
+        for(String moved:new String[]{null,"location","volume","mute","zen"}){
+            for(int mask=0;mask<16;mask++){
+                Set<String> ignored=new HashSet<>(Set.of("wifi"));
+                for(int i=0;i<targets.length;i++)if((mask&(1<<i))!=0)ignored.add(targets[i]);
+                Set<String> original=Set.copyOf(ignored);
+                int added=Protocol.ClockSlot.exclude(ignored,moved);
+                int nested=Protocol.ClockSlot.exclude(ignored,moved);
+                Protocol.ClockSlot.restore(ignored,moved,nested);
+                for(String slot:slots){
+                    boolean omitted=slot.equals(moved)||slot.equals("mute")&&"volume".equals(moved)
+                        ||slot.equals("volume")&&"mute".equals(moved);
+                    if(Protocol.ClockSlot.matches(moved,slot)!=omitted||
+                       ignored.contains(slot)!=(original.contains(slot)||omitted))
+                        throw new AssertionError("clock duplicate "+moved+"/"+slot);
+                }
+                Protocol.ClockSlot.restore(ignored,moved,added);
+                if(!original.equals(ignored))throw new AssertionError("lost system exclusions");
+            }
+        }
         for(int i=0;i<slots.length;i++){
             if(Protocol.ClockSlot.bit(slots[i],false)!=bits[i])throw new AssertionError(slots[i]);
             if(Protocol.ClockSlot.bit(slots[i],true)!=(bits[i]==2?4:bits[i]))throw new AssertionError("vibration "+slots[i]);
@@ -316,6 +349,11 @@ public class Check {
         System.out.println("Clock history ordering, deduplication, eviction and response limits passed");
     }
     public static void main(String[] args)throws Exception{
+        if(Protocol.handleLength(Protocol.LENGTH_DEFAULT)!=92||Protocol.handleBottom(Protocol.BOTTOM_DEFAULT)!=22
+                ||Protocol.handleLength(Integer.MIN_VALUE)!=40||Protocol.handleLength(Integer.MAX_VALUE)!=200
+                ||Protocol.handleBottom(-1)!=0||Protocol.handleBottom(Integer.MAX_VALUE)!=120
+                ||Protocol.handleLength(133)!=133||Protocol.handleBottom(65)!=65)
+            throw new AssertionError("Gesture handle defaults, bounds and custom values");
         moduleDiagnostics();
         clockHistory();
         clockIcons();
@@ -336,6 +374,12 @@ public class Check {
         if(keys.size()!=6)throw new AssertionError("Shared Apple font preferences");
         System.out.println("Independent Apple font switches, defaults and weight bounds passed");
         matching();
+        for(String[] sample:new String[][]{
+            {"stat_signal_connected_5g","5G"},{"stat_signal_connected_big_4g","4G"},
+            {"stat_signal_connected_soft_lte_plus_big","4G+"},{"stat_signal_connected_4gp_lte_big","4G+"},
+            {"stat_sys_data_fully_connected_5g_plus","5G+"},{"stat_sys_data_fully_connected_5g_a","5GA"},
+            {"stat_signal_connected_3g_lte_big",""},{"stat_signal_vo5g",""},{"unknown",""}})
+            if(!Protocol.imageLabel(sample[0]).equals(sample[1]))throw new AssertionError(sample[0]);
         for(String[] s:new String[][]{{"5G","5G"},{"5G +","5G+"},{"5G-A","5GA"},{"LTE+","4G+"},{"4G","4G"},
                 {"5G R",""},{"R",""},{"Unknown",""},{"",""},{null,""}}){
             if(!s[1].equals(Protocol.visibleLabel(s[0])))throw new AssertionError("fallback "+s[0]);
@@ -399,20 +443,19 @@ public class Check {
             }
         }
         String text=String.join("\n",names.values());
-        compose(text);
-        for(String[] shape:new String[][]{
-            {"/HorizontalBatteryContentDrawable; extends","updatePercentInTextBounds()V"},
+        boolean images=!text.contains("/OplusStatusBarMobileViewBinder$Os17Binding; extends");
+        if(!images)compose(text);
+        String[][] common={
+            {"/navigationbar/views/NavigationBar; extends","getBarLayoutParamsForRotation(ILandroid/view/WindowMetrics;)Landroid/view/WindowManager$LayoutParams;"},
+            {"/gesture/sidegesture/OplusNavigationHandle; extends","onAttachedToWindow()V"},
+            {"/gesture/sidegesture/OplusNavigationHandle; extends","onDraw(Landroid/graphics/Canvas;)V"},
             {"/HorizontalBatteryContentDrawable; extends","drawContent(Landroid/graphics/Canvas;Landroid/graphics/RectF;)V"},
             {"/statusbar/policy/Clock; extends","<init>(Landroid/content/Context;Landroid/util/AttributeSet;I)V"},
             {"/statusbar/policy/Clock; extends","getSmallTime()Ljava/lang/CharSequence;"},
+            {"/statusbar/policy/KeyguardStateControllerImpl; extends","notifyKeyguardState(ZZ)V"},
             {"/StatClock; extends","Lcom/android/systemui/statusbar/policy/Clock;"},
             {"/StatClock; extends","onMeasure(II)V"},
-            {"/StatClock; extends","reloadStatClockDimens()V"},
-            {"/StatClock; extends","refreshWidth()V"},
-            {"/statusbar/policy/Clock; extends","refreshWidth()V"},
             {"/qs/widget/OplusQSClock; extends","Lcom/android/systemui/statusbar/policy/Clock;"},
-            {"/qs/widget/OplusQSClock; extends","calculateMinutesTextWidth()F"},
-            {"/qs/widget/OplusQSClock; extends","reloadDimens()V"},
             {"/qs/widget/OplusQSClock; extends","onMeasure(II)V"},
             {"/qs/widget/OplusQSClock; extends","onFinishInflate()V"},
             {"/qs/widget/OplusQSClock; extends","onConfigurationChanged(Landroid/content/res/Configuration;)V"},
@@ -422,14 +465,10 @@ public class Check {
             {"/seamless/widget/StatusBarFakeFrame; extends","dispatchDraw(Landroid/graphics/Canvas;)V"},
             {"/StatClock; extends","getTransXForCoord()F"},
             {"/StatClock; extends","onDraw(Landroid/graphics/Canvas;)V"},
-            {"/OplusHomeStatusBarViewModelImpl$isClockVisibleWithSeedling$1; extends","invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;"},
-            {"/OplusHomeStatusBarViewModelImpl$seedlingIntersectsMinutesArea$1; extends","invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;"},
-            {"/shared/ui/model/VisibilityModel; extends","getVisibility()I"},
-            {"/StatClockSeedlingState; extends","getHiddenAreas()Ljava/util/ArrayList;"},
             {"/phone/ui/StatusBarIconControllerImpl; extends","setIconVisibility(Ljava/lang/String;Z)V"},
+            {"/statusbar/StatusBarIconView; extends","isIconVisible()Z"},
             {"/NotificationIconContainer; extends","onMeasure(II)V"},
             {"/NotificationIconContainer; extends","onDraw(Landroid/graphics/Canvas;)V"},
-            {"/GameModeObserver; extends","updateGameModeState()V"},
             {"/RecordingController; extends","updateState(Z)V"},
             {"/ZenModeControllerImpl; extends","fireConfigChanged(Landroid/service/notification/ZenModeConfig;)V"},
             {"/NotifCollection; extends","dispatchEvents()V"},
@@ -444,24 +483,60 @@ public class Check {
             {"/plugins/qs/seamless/SeparateQSFakeStatusController; extends","updateLeftAreaState(F)V"},
             {"/plugins/qs/seamless/SeparateQSFakeStatusController$qsPanelExpandFractionListener$1; extends","onFractionChanged(F)V"},
             {"/StatusIconContainer; extends","onLayout(ZIIII)V"},
+            {"/StatusIconContainer; extends","updateStates()V"},
+            {"/StatIconView; extends","onDraw(Landroid/graphics/Canvas;)V"},
             {"/StatusIconDisplayable; extends","getVisibleState()I"},
             {"/StatusIconDisplayable; extends","getSlot()Ljava/lang/String;"},
             {"/OplusModernStatusBarMobileView; extends","dispatchDraw(Landroid/graphics/Canvas;)V"},
+        };
+        String[][] layout=images?new String[][]{
+            {"/common/ui/binder/IconViewBinder; extends","bind(Lcom/android/systemui/common/shared/model/Icon;Landroid/widget/ImageView;)V"},
+            {"/common/shared/model/Icon$Resource; extends","getRes()I"},
+            {"/HorizontalBatteryContentDrawable; extends","setFontTypeface(Landroid/graphics/Typeface;)V"},
+            {"/StatClock; extends","setClockVisibleByModel(Z)V"},
+            {"/StatClock; extends","onHiddenChanged(Ljava/util/ArrayList;Z)V"},
+            {"/StatClock; extends","isHidden()Z"},
+            {"/qs/widget/OplusQSClock; extends","calculateSecondTextMaxWidth()F"},
+            {"/GameModeObserver; extends","onChange(Z)V"},
+            {"/ILocationCalculatorKt; extends","getLocationByDefault(Landroid/view/View;)Lkotlin/Pair;"},
+            {"/ILocationCalculatorKt; extends","getScaledAncestorViewOrNull(Landroid/view/View;)Lcom/oplus/systemui/statusbar/seeding/IScaledAncestorView;"},
+            {"/ILocationCalculatorKt; extends","getLocationByScaledAncestorView(Landroid/view/View;Landroid/view/ViewGroup;FLcom/oplus/systemui/statusbar/seeding/DIRECTION;)Lkotlin/Pair;"},
+            {"/IScaledAncestorView; extends","getScaledAncestorView()Landroid/view/ViewGroup;"},
+            {"/IScaledAncestorView; extends","getScaleFraction(Z)F"},
+            {"/IScaledAncestorView; extends","getPivotXDirection()Lcom/oplus/systemui/statusbar/seeding/DIRECTION;"}
+        }:new String[][]{
+            {"/HorizontalBatteryContentDrawable; extends","updatePercentInTextBounds()V"},
+            {"/statusbar/policy/Clock; extends","setTypeface(Landroid/graphics/Typeface;)V"},
+            {"/StatClock; extends","reloadStatClockDimens()V"},
+            {"/StatClock; extends","refreshWidth()V"},
+            {"/statusbar/policy/Clock; extends","refreshWidth()V"},
+            {"/qs/widget/OplusQSClock; extends","calculateMinutesTextWidth()F"},
+            {"/qs/widget/OplusQSClock; extends","reloadDimens()V"},
+            {"/OplusHomeStatusBarViewModelImpl$isClockVisibleWithSeedling$1; extends","invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;"},
+            {"/OplusHomeStatusBarViewModelImpl$seedlingIntersectsMinutesArea$1; extends","invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;"},
+            {"/shared/ui/model/VisibilityModel; extends","getVisibility()I"},
+            {"/StatClockSeedlingState; extends","getHiddenAreas()Ljava/util/ArrayList;"},
+            {"/GameModeObserver; extends","updateGameModeState()V"},
             {"/OplusStatusBarMobileViewBinder$Os17Binding; extends","bindNetworkTypeText(Lcom/android/systemui/statusbar/pipeline/mobile/domain/model/OplusNetworkTypeTextModel;)V"},
-            {"/OplusStatusBarMobileViewBinder$Os17Binding; extends","bindRoamingText(Z)V"}}){
+            {"/OplusStatusBarMobileViewBinder$Os17Binding; extends","bindRoamingText(Z)V"},
+            {"/ILocationCalculatorKt; extends","computeSeedlingHiddenLocation(Landroid/view/View;Z)Lkotlin/Pair;"}
+        };
+        for(String[][] group:List.of(common,layout))for(String[] shape:group){
             if(names.values().stream().noneMatch(s->s.contains(shape[0])&&s.contains(shape[1])))throw new AssertionError(Arrays.toString(shape));
         }
-        System.out.println("Verified control center, clock, plain mobile draw, type and roaming bindings");
-        for(String key:new String[]{"getActivityIndicatorIconResId()I","NetworkTypeText-","isVpnEnabled()Z","getVisibleState()I",
+        System.out.println("Verified navigation bar, handle, control center, clock and "+(images?"image":"Compose/text")+" bindings");
+        if(!images)for(String key:List.of("getActivityIndicatorIconResId()I","NetworkTypeText-"))
+            if(!text.contains(key))throw new AssertionError(key);
+        for(String key:new String[]{"isVpnEnabled()Z","getVisibleState()I",
                 "calculateIconTranslations(Lcom/android/systemui/statusbar/phone/StatusBarLocation;Lcom/android/systemui/statusbar/phone/StatusIconContainer;Z)V",
                 "getHiddenAreas(Lcom/android/systemui/statusbar/phone/StatusBarLocation;)Ljava/util/ArrayList;",
                 "getLastShouldScale(Lcom/android/systemui/statusbar/phone/StatusBarLocation;)Z",
-                "computeSeedlingHiddenLocation(Landroid/view/View;Z)Lkotlin/Pair;","getXTranslation()F",
+                "getXTranslation()F",
                 "drawContent(Landroid/graphics/Canvas;Landroid/graphics/RectF;)V","setBatteryCharge(","setBatteryIcon(","getBatteryCharge(",
                 "bind$updateChargingView(Landroid/widget/ImageView;Lcom/oplus/systemui/statusbar/pipeline/battery/ui/view/StatBatteryMeterView;Lcom/oplus/systemui/statusbar/pipeline/battery/ui/model/ChargeIcon;)V"}){
             if(!text.contains(key))throw new AssertionError(key);
         }
-        for(String name:List.of("FiveGA","NR5GPlus","FourGPlus"))if(!models.contains(name))throw new AssertionError(name);
+        if(!images)for(String name:List.of("FiveGA","NR5GPlus","FourGPlus"))if(!models.contains(name))throw new AssertionError(name);
         System.out.println(count+" dex files, "+models.size()+" models, "+names.size()+" candidate classes");
     }
 }

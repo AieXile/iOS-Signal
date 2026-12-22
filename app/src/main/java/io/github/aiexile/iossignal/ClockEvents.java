@@ -94,7 +94,10 @@ final class ClockEvents {
         Class<?> type=Match.owner(cl,"com.oplus.systemui.statusbar.observer.GameModeObserver");
         Field flag=type.getDeclaredField("isInGameMode");
         flag.setAccessible(true);
-        module.hook(Match.instance(type,true,"updateGameModeState",void.class)).intercept(chain->{
+        Method update;
+        try{update=Match.instance(type,true,"updateGameModeState",void.class);}
+        catch(NoSuchMethodException legacy){update=Match.instance(type,true,"onChange",void.class,boolean.class);}
+        module.hook(update).intercept(chain->{
             Object result=chain.proceed();
             try{
                 boolean on=flag.getBoolean(chain.getThisObject());

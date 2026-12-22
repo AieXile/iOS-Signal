@@ -1,5 +1,6 @@
 <resources>
  <string name="title">iOS 27 状态栏</string>
+ <string name="about_intro">为一加和 OPPO 的 ColorOS 17 定制状态栏与手势导航。你可以套用机型预设，实时预览 iOS 风格的状态栏布局。开启沉浸式横条后，还能调节横条长度和底部间距。</string>
  <string name="about">内置圆角信号、Wi-Fi、横向电池和充电闪电。可调整制式、流量箭头、VPN 角标和闪电位置。仅作用于系统界面。</string>
  <color name="icon_bg">#1764ED</color>
 </resources>

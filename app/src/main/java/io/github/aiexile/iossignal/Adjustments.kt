@@ -56,7 +56,6 @@ internal fun LazyListScope.layoutItems(panel: Panel) {
             }
         }
     }
-    item { Note("预览跟随当前系统状态。每组可以单独恢复默认值，点击「应用」后保存。",Modifier.padding(horizontal = 9.dp)) }
 }
 
 private fun Panel.editLayout(group: Group) = dialogs.show {

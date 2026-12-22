@@ -17,6 +17,18 @@ public class CheckPresets {
         sample.values.put(SIZE,150);sample.values.put(LEFT,80);
         String json=sample.json().toString(2);
         if(!"一加 15T".equals(Preset.file(json).market))throw new AssertionError("market round trip");
+        sample.settings.put("style",true);
+        sample.settings.put("clock_slots",9);
+        sample.settings.put(Protocol.CUSTOM,"HEART");
+        sample.settings.put("handle_bottom_tenths",22);
+        String extended=sample.json().toString(2);
+        Preset extendedCopy=Preset.file(extended);
+        if(extendedCopy.settingCount()!=4||!"已选 2 项".equals(Preset.settingText("clock_slots",extendedCopy.settings.get("clock_slots")))
+                ||!extendedCopy.settings.equals(sample.settings))throw new AssertionError("extended settings round trip");
+        JSONObject publicCopy=sample.submission(true,true,"测试","星河");
+        if(!publicCopy.has("settings")||publicCopy.getInt("schema")!=2)throw new AssertionError("community keeps settings");
+        if(Preset.file(publicCopy.toString()).settingCount()!=4)throw new AssertionError("public settings missing");
+        sample.settings.clear();
         JSONObject legacy=sample.json();
         legacy.remove("market");
         if(!Preset.file(legacy.toString()).market.isEmpty())throw new AssertionError("legacy");
@@ -37,7 +49,7 @@ public class CheckPresets {
             data.getJSONObject("values").put(key,key.equals("LEFT")?1:9999);
             rejects(data.toString());
         }
-        rejects(sample.json().put("schema",2).toString());
+        rejects(sample.json().put("schema",2).put("settings",new JSONObject()).toString());
         rejects(sample.json().put("dpi",-1).toString());
         rejects(sample.json().put("values",new JSONObject()).toString());
         rejects(sample.json().put("author","x\ny").toString());
@@ -63,22 +75,23 @@ public class CheckPresets {
         for(String word:List.of("傻_逼","Ｎ.ＭＳＬ","--","裸 聊","bad\nname"))
             if(Preset.allowedName(word))throw new AssertionError("filter");
         if(!Preset.allowedName("星河_23"))throw new AssertionError("nickname");
-        if(backup.submission(false,"测试","").getJSONObject("values").length()!=14)throw new AssertionError("legacy upload");
+        if(backup.submission(false,false,"测试","").getJSONObject("values").length()!=14)throw new AssertionError("legacy upload");
         backup.values.put(RAT,121);
-        JSONObject expanded=backup.submission(true,"测试","星河");
+        JSONObject expanded=backup.submission(true,false,"测试","星河");
+        if(expanded.getInt("schema")!=1)throw new AssertionError("modern layout schema");
         if(expanded.getJSONObject("values").length()!=19||Preset.file(expanded.toString()).merged(before).get(RAT)!=121)
             throw new AssertionError("community RAT round trip");
-        try{backup.submission(false,"测试","");throw new AssertionError("legacy RAT loss");}
+        try{backup.submission(false,false,"测试","");throw new AssertionError("legacy RAT loss");}
         catch(JSONException expected){}
         expanded.getJSONObject("values").put("RAT",131);
         rejects(expanded.toString());
         Tuning larger=new Tuning();larger.set(RAT,128);
         if(Preset.file(json).merged(larger).get(RAT)!=128)throw new AssertionError("missing RAT changed");
         backup.values.put(ICON_RIGHT,82);
-        JSONObject post=backup.submission(true,"测试","星河_23");
+        JSONObject post=backup.submission(true,false,"测试","星河_23");
         if(!"星河_23".equals(post.getString("author"))||Preset.file(post.toString()).merged(before).iconsX()!=-8.2f)
             throw new AssertionError("signed upload");
-        try{backup.submission(false,"测试","");throw new AssertionError("legacy data loss");}
+        try{backup.submission(false,false,"测试","");throw new AssertionError("legacy data loss");}
         catch(JSONException expected){}
         backup.id=4;backup.uses=9;backup.stars=2;backup.mine=true;backup.featured=true;
         rejects(backup.libraryEntry().toString());

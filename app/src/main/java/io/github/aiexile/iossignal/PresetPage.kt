@@ -76,7 +76,8 @@ internal fun LazyListScope.presetItems(panel: Panel, scroll: LazyListState) {
                 data.fetching -> "正在获取社区预设…"
                 data.feedError.isNotEmpty() -> data.feedError + if (data.feed.isEmpty()) " 可在「我的」中保存并分享预设文件。" else " 以下为上次更新的预设。"
                 data.feed.isEmpty() -> "还没有公开预设。欢迎分享你的布局。"
-                data.modern -> "同机型方案优先展示。使用次数按实际应用布局统计。"
+                data.settingsSupported -> "同机型方案优先展示。预设包含布局和显示设置，使用次数按实际应用布局统计。"
+                data.modern -> "同机型方案优先展示。社区公开布局参数，使用次数按实际应用布局统计。"
                 else -> "当前社区仅支持匿名上传，暂不支持右侧图标边距和使用统计。"
             })
             section("",data.feed.filter { it.listed },COMMUNITY)
@@ -88,7 +89,8 @@ internal fun LazyListScope.presetItems(panel: Panel, scroll: LazyListState) {
                     Action("导入预设",Modifier.weight(1f)) { panel.importOptions() }
                 }
             }
-            hint("预设只保存布局参数，不改变字体开关。保存和导入不会自动上传。")
+            hint(if (data.settingsSupported) "预设会保存 19 项布局参数和 25 项显示设置。社区上传前会明确展示公开内容，保存和导入不会自动上传。"
+                else "预设会保存布局参数和显示设置。当前社区只接收布局参数，保存和导入不会自动上传。")
             section("我的发布",data.feed.filter { it.mine },COMMUNITY)
             section("我的收藏 · ${data.stars.size}",data.stars,FAVORITES)
             if (data.mine.isEmpty() && data.stars.isEmpty()) hint("还没有保存或收藏的预设。")
@@ -114,10 +116,14 @@ private fun Panel.PresetCard(p: Preset, source: String, revision: Int) {
             }
             Note("$device  ·  ${p.dpi} dpi" + if (data.same(p)) "  ·  同机型" else "")
             Note("${p.system}  ·  ${p.author}")
+            if (source == COMMUNITY && p.legacy) Label("旧版 · 仅布局参数",13,colors.sub)
             if (p.id > 0) Label((if (p.featured) "推荐  ·  " else "")+"使用 ${p.uses} 次  ·  收藏 ${p.stars} 次",13,colors.accent)
-            StatusPreview(layout,modifier = Modifier.background(colors.sub.copy(.09f),RoundedCornerShape(17.dp)))
-            Note(p.values.filter { (o,n) -> n != o.initial || p.values.size < 14 }
-                .map { (o,n) -> o.title+" "+o.display(n) }.joinToString("    ").ifEmpty { "全部默认" })
+            StatusPreview(layout,presetSettings = p.settings,
+                modifier = Modifier.background(colors.sub.copy(.09f),RoundedCornerShape(17.dp)))
+            val layoutText = p.values.filter { (o,n) -> n != o.initial || p.values.size < 14 }
+                .map { (o,n) -> o.title+" "+o.display(n) }.joinToString("    ").ifEmpty { "全部默认" }
+            Note(layoutText + if (p.settingCount() == 0) "" else "\n${p.settingSummary()}")
+            Action("查看详情",Modifier.fillMaxWidth()) { showPresetDetails(p) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (source == MINE) {
                     Action("删除",Modifier.weight(1f)) { confirm("删除预设？",p.name,"删除") { data.remove(p) } }
@@ -150,6 +156,18 @@ private fun Panel.PresetCard(p: Preset, source: String, revision: Int) {
                     }
                 }
             }
+        }
+    }
+}
+
+private fun Panel.showPresetDetails(p: Preset) {
+    val device = DeviceNames.display(p.model,p.market)
+    dialogs.show {
+        dialogs.Sheet("预设详情",footer = {
+            Action("关闭",Modifier.fillMaxWidth()) { dialogs.close() }
+        }) {
+            Note("${p.name}  ·  $device\n${p.system}  ·  ${p.author}  ·  ${p.dpi} dpi")
+            Note(p.detailText())
         }
     }
 }
@@ -197,6 +215,7 @@ private fun Panel.saveLayout() {
 
 private fun Panel.publish(p: Preset, original: Preset?) {
     val modern = catalog.modern
+    val includeSettings = catalog.settingsSupported && p.settings.isNotEmpty()
     val count = p.values.keys.count { (modern || !it.isIconMargin) && (catalog.ratSupported && modern || it != Tuning.Option.RAT) }
     if (!catalog.ratSupported && (p.values[Tuning.Option.RAT] ?: 100) != 100) return toast("请刷新社区后再上传 4G / 5G 大小")
     if (!modern && p.values.any { it.key.isIconMargin && it.value != 0 }) return toast("当前社区还不支持右侧图标边距，请先导出文件分享")
@@ -206,14 +225,17 @@ private fun Panel.publish(p: Preset, original: Preset?) {
         dialogs.Sheet(if (original == null) "分享到社区" else "编辑公开预设",footer = {
             dialogs.Actions(if (original == null) "确认上传" else "保存更改") {
                 if (listOf(name,author).any { it.isNotBlank() && !Preset.allowedName(it.trim()) }) toast("名称或昵称包含不允许的字符或词语")
-                else if (catalog.publish(p,original,name.trim(),author.trim())) dialogs.close()
+                else if (catalog.publish(p,original,name.trim(),author.trim(),includeSettings)) dialogs.close()
             }
         }) {
-            StatusPreview(p.merged(tuning))
+            StatusPreview(p.merged(tuning), presetSettings = if (includeSettings) p.settings else null)
             Field("方案名称（可选）",name,24) { name = it }
             if (modern) Field("公开昵称（留空匿名）",author,24) { author = it }
-            Note("${DeviceNames.display(p.model,p.market)} · ${p.system}\n${p.dpi} dpi · $count 项布局参数")
-            Note(if (modern) "方案名称、昵称、机型、系统版本、显示密度和布局参数将公开，请勿填写个人信息。" else "匿名上传会公开方案名称、机型、系统版本、显示密度和布局参数。")
+            Note("${DeviceNames.display(p.model,p.market)} · ${p.system}\n${p.dpi} dpi · $count 项布局参数" +
+                if (includeSettings) " · ${p.settingCount()} 项显示设置" else "")
+            Note(if (includeSettings) "方案名称、昵称、机型、系统版本、显示密度、布局参数和显示设置将公开，请勿填写个人信息。"
+                else if (modern) "方案名称、昵称、机型、系统版本、显示密度和布局参数将公开，请勿填写个人信息。"
+                else "匿名上传会公开方案名称、机型、系统版本、显示密度和布局参数。")
             if (modern) Note(if (original?.featured == true) "更新后将取消推荐，需重新审核。" else "仅本机可编辑或删除。卸载或清除应用数据会失去管理权限。")
         }
     }

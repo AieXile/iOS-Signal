@@ -65,6 +65,8 @@ internal class Palette(val dark: Boolean, val monochrome: Boolean = true) {
     val onPrimary = if (monochrome && dark) Color.Black else Color.White
     val secondary = if (monochrome) shade(0xFFEAEAEA, 0xFF333333).copy(.70f) else tint.copy(.70f)
     val previewInk = if (monochrome) ink.toArgb() else if (dark) 0xfff3f4f6.toInt() else 0xff1b2029.toInt()
+    fun accentArgb(): Int = accent.toArgb()
+    fun subArgb(): Int = sub.toArgb()
 }
 
 private val LocalPalette = staticCompositionLocalOf { Palette(false) }
@@ -137,7 +139,8 @@ internal fun Setting(title: String, detail: String, checked: Boolean, enabled: B
     }
 }
 
-internal enum class Art { Adjust, Icons, Phone, Info, Back, Reload, Clock, Size, Gap, Margin, Next, Check, Scene }
+internal enum class Art { Adjust, Icons, Phone, Info, Back, Reload, Clock, Size, Gap, Margin, Next, Check, Scene,
+    Notifications, Signal, Battery }
 
 @Composable
 internal fun Symbol(id: Art, tint: Color = colors.ink, side: Dp = 24.dp) {
@@ -162,6 +165,21 @@ internal fun Symbol(id: Art, tint: Color = colors.ink, side: Dp = 24.dp) {
                 }
                 Art.Phone -> { rect(5,2,14,20,3.5f); line(10,19,14,19); line(11,5,13,5) }
                 Art.Clock -> { circle(12,12,9.5f); line(12,6,12,12); line(12,12,16,14) }
+                Art.Notifications -> {
+                    val bell = Path().apply {
+                        moveTo(4f,17f)
+                        cubicTo(8f,12f,3f,4f,12f,4f)
+                        cubicTo(21f,4f,16f,12f,20f,17f)
+                        close()
+                    }
+                    drawPath(bell,tint,style = stroke)
+                    line(12,2,12,4)
+                    line(11,20,13,20)
+                }
+                Art.Signal -> repeat(4) { i ->
+                    drawLine(tint,Offset(4.5f + 5*i,18f),Offset(4.5f + 5*i,15f - 4*i),3.2f,StrokeCap.Round)
+                }
+                Art.Battery -> { rect(2,6,17,12,3f); line(22,10,22,14); line(6,10,6,14); line(10,10,10,14) }
                 Art.Info -> { circle(12,12,9.5f); line(12,11,12,17); drawCircle(tint,1.3f,Offset(12f,7f)) }
                 Art.Reload -> {
                     drawArc(tint, 9f, 317f, false, Offset(4f,4f), androidx.compose.ui.geometry.Size(16f,16f), style = stroke)
@@ -192,7 +210,9 @@ half4 main(float2 p) {
 @Composable
 internal fun Screen.GlassPage(title: String, state: LazyListState, tabs: (@Composable (Backdrop) -> Unit)? = null,
                               pinned: (@Composable (Float) -> Unit)? = null,
+                              onBack: (() -> Unit)? = null,
                               content: LazyListScope.() -> Unit) {
+    if (onBack != null) BackHandler(onBack = onBack)
     val palette = appearance.palette
     val wallpaper = rememberLayerBackdrop()
     val page = rememberLayerBackdrop()
@@ -242,7 +262,7 @@ internal fun Screen.GlassPage(title: String, state: LazyListState, tabs: (@Compo
                     .widthIn(max = 640.dp).fillMaxWidth().height(68.dp).padding(horizontal = 21.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     if (tabs == null) {
-                        TopButton(Art.Back, "返回", page) { finish() }
+                        TopButton(Art.Back, "返回", page, onBack ?: { finish() })
                         Spacer(Modifier.width(12.dp))
                     }
                     Label(title, 27, bold = true, modifier = Modifier.weight(1f).graphicsLayer {
@@ -281,8 +301,24 @@ internal class GlassDialogs {
     fun confirm(title: String, text: String, action: String, run: Runnable, extra: View?) {
         show {
             Sheet(title, footer = { Actions(action) { close(); run.run() } }) {
-                Label(text, 15, colors.sub)
-                if (extra != null) AndroidView({ extra }, Modifier.fillMaxWidth())
+                if (text.isNotBlank()) Label(text, 15, colors.sub)
+                if (extra != null) AndroidView({ extra }, Modifier.fillMaxWidth()
+                    .heightIn(max = 224.dp)
+                    .background(colors.sub.copy(.055f),RoundedCornerShape(15.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 11.dp))
+            }
+        }
+    }
+    fun confirm(title: String, action: String, run: Runnable, header: View?, extra: View?) {
+        show {
+            Sheet(title, footer = { Actions(action) { close(); run.run() } }) {
+                if (header != null) AndroidView({ header }, Modifier.fillMaxWidth())
+                if (extra != null) AndroidView({ extra }, Modifier.fillMaxWidth()
+                    .heightIn(max = 224.dp)
+                    .background(colors.sub.copy(.055f),RoundedCornerShape(15.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 11.dp))
             }
         }
     }
@@ -298,11 +334,11 @@ internal class GlassDialogs {
     @Composable
     fun Sheet(title: String, header: @Composable () -> Unit = {}, footer: @Composable () -> Unit = {},
               content: @Composable ColumnScope.() -> Unit) {
-        Column(Modifier.padding(19.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Label(title, 20, bold = true)
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Label(title, 19, bold = true)
             header()
             Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(11.dp), content = content)
+                verticalArrangement = Arrangement.spacedBy(9.dp), content = content)
             footer()
         }
     }
@@ -320,7 +356,7 @@ internal class GlassDialogs {
         Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(.32f)).clickable(null, null) { close() })
             CompositionLocalProvider(LocalGlassBackground provides surface) {
-                GlassCard(Modifier.safeDrawingPadding().imePadding().padding(14.dp).widthIn(max = 460.dp).clickable(null, null) {}
+                GlassCard(Modifier.safeDrawingPadding().imePadding().padding(10.dp).widthIn(max = 360.dp).clickable(null, null) {}
                     .semantics { paneTitle = "设置" }, .45f) {
                     key(current) { current() }
                 }

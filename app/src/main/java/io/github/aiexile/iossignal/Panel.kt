@@ -24,16 +24,24 @@ import androidx.compose.ui.platform.LocalDensity
 import io.github.aiexile.iossignal.Protocol.*
 import kotlinx.coroutines.launch
 
-private val titles = listOf("大小位置", "图标内容显示", "机型预设", "关于")
+private val titles = listOf("大小位置", "图标与导航", "机型预设", "关于")
 private val labels = listOf("布局", "图标", "预设", "关于")
 private val icons = listOf(Art.Adjust, Art.Icons, Art.Phone, Art.Info)
+private enum class IconPage(val title: String, val art: Art, val tint: Long) {
+    CLOCK("时钟与图标", Art.Clock, 0xFF347EFF),
+    NOTIFICATIONS("左侧通知", Art.Notifications, 0xFF805AE7),
+    NETWORK("信号与网络", Art.Signal, 0xFF009C94),
+    BATTERY("电池与充电", Art.Battery, 0xFF26A65B),
+    NAVIGATION("手势导航", Art.Phone, 0xFFED7944)
+}
 private val features = mapOf("inside" to Match.BATTERY, APPLE_BATTERY to Match.BATTERY,
     APPLE_RAT to Match.LARGE, "hide" to Match.TEXT, "large" to Match.LARGE,
     "arrows" to Match.ARROWS, "merge" to Match.VPN)
 private val defaults = mapOf(AppleFont.RAT.custom to false, AppleFont.BATTERY.custom to false,
     APPLE_RAT to false, APPLE_BATTERY to false, "style" to true, "inside" to false, "hide" to true, "large" to true,
     "arrows" to true, "merge" to true, AUTO_LOCATION to true, GLYPHS to true, ANIMATE to true,
-    FOCUS to false, CAPSULES to false, HIDE_APPS to false, NOTIFICATION_SIZE to false)
+    FOCUS to false, CAPSULES to false, HIDE_APPS to false, NOTIFICATION_SIZE to false,
+    IMMERSIVE_NAV to false)
 
 
 internal class Panel : Screen() {
@@ -51,6 +59,8 @@ internal class Panel : Screen() {
     private var mask by mutableIntStateOf(0)
     private var custom by mutableStateOf(Protocol.Symbol.NONE)
     private var percent by mutableIntStateOf(NOTIFICATION_DEFAULT)
+    private var handleLengthDp by mutableIntStateOf(LENGTH_DEFAULT)
+    private var handleBottomTenths by mutableIntStateOf(BOTTOM_DEFAULT)
     private var status by mutableStateOf("")
     private var styleNote by mutableStateOf("")
     private var update by mutableStateOf<Releases?>(null)
@@ -69,9 +79,29 @@ internal class Panel : Screen() {
         Thread({ runCatching { CommunityKey.get(applicationContext) } }, "PrepareCommunityKey").start()
         setContent {
             var page by rememberSaveable { mutableIntStateOf(0) }
+            var iconPage by rememberSaveable { mutableStateOf<IconPage?>(null) }
             val scroll = List(4) { rememberLazyListState() }
             val scope = rememberCoroutineScope()
             LaunchedEffect(page) { if (page == 2) catalog.enter() }
+            val detail = iconPage
+            if (page == 1 && detail != null) {
+                val preview = detail != IconPage.NAVIGATION
+                GlassPage(detail.title, rememberLazyListState(), onBack = { iconPage = null },
+                    pinned = if (preview) { fraction -> PinnedPreview(fraction) } else null) {
+                    if (preview) {
+                        item { Spacer(Modifier.height(103.dp)) }
+                        if (!connected) item { Note("未连接时仅供预览，修改不会保存。",Modifier.padding(horizontal = 10.dp)) }
+                    }
+                    when (detail) {
+                        IconPage.CLOCK -> clockItems()
+                        IconPage.NOTIFICATIONS -> notificationItems()
+                        IconPage.NETWORK -> networkItems()
+                        IconPage.BATTERY -> batteryItems()
+                        IconPage.NAVIGATION -> navigationItems()
+                    }
+                }
+                return@setContent
+            }
             GlassPage(titles[page], scroll[page], tabs = { layer ->
                 LiquidBottomTabs({ page }, { page = it }, layer, titles.size, monochrome = colors.monochrome) {
                     titles.forEachIndexed { i, title ->
@@ -90,12 +120,13 @@ internal class Panel : Screen() {
             }, pinned = if (page == 1) { fraction -> PinnedPreview(fraction) } else null) {
                 if (page < 2) {
                     if (page == 0) item { LivePreview() } else item { Spacer(Modifier.height(103.dp)) }
-                    item { Connection() }
-                    update?.let { item { Action("发现新版本 v" + it.version + "  ·  查看更新", Modifier.fillMaxWidth()) { showRelease(it) } } }
+                    if (page == 0) connectionItems()
                 }
                 when (page) {
                     0 -> layoutItems(this@Panel)
-                    1 -> iconItems()
+                    1 -> {
+                        iconItems { iconPage = it }
+                    }
                     2 -> presetItems(this@Panel, scroll[2])
                     3 -> aboutItems(this@Panel)
                 }
@@ -142,6 +173,8 @@ internal class Panel : Screen() {
             mask = ClockSlot.selection(p?.getInt(CLOCK_SLOTS,-1) ?: -1,p?.getInt(LEGACY_CLOCK_SLOTS,0) ?: 0)
             custom = Protocol.Symbol.custom(p?.getString(CUSTOM,"NONE"))
             percent = notificationPercent(p?.getInt(NOTIFICATION_PERCENT,NOTIFICATION_DEFAULT) ?: NOTIFICATION_DEFAULT)
+            handleLengthDp = handleLength(p?.getInt(HANDLE_LENGTH,LENGTH_DEFAULT) ?: LENGTH_DEFAULT)
+            handleBottomTenths = handleBottom(p?.getInt(HANDLE_BOTTOM,BOTTOM_DEFAULT) ?: BOTTOM_DEFAULT)
             styleNote = when {
                 !connected -> "未连接时仅供预览，修改不会保存。"
                 matched < 0 -> "图标样式在重新加载系统界面后生效。"
@@ -190,22 +223,42 @@ internal class Panel : Screen() {
     }
 
     @Composable
-    fun StatusPreview(layout: Tuning, editing: Boolean = false, modifier: Modifier = Modifier) {
+    fun StatusPreview(layout: Tuning, editing: Boolean = false, modifier: Modifier = Modifier,
+                      presetSettings: Map<String, Any?>? = null) {
+        fun settingBoolean(key: String, fallback: Boolean) =
+            (presetSettings?.get(key) as? Boolean) ?: fallback
+        fun settingInt(key: String, fallback: Int) =
+            (presetSettings?.get(key) as? Number)?.toInt() ?: fallback
+        fun settingSymbol(key: String, fallback: Protocol.Symbol) =
+            (presetSettings?.get(key) as? String)?.let { Protocol.Symbol.custom(it) } ?: fallback
         AndroidView({ Preview(this@Panel) }, modifier.fillMaxWidth().height(66.dp)) { v ->
             v.model = layout
             v.editing = editing
-            v.builtIn = flags.getValue("style")
-            v.notifications = !flags.getValue(HIDE_APPS)
-            v.notificationScale = if (flags.getValue(NOTIFICATION_SIZE)) (livePercent ?: percent)/100f else 0f
-            v.inside = flags.getValue("inside")
-            v.merge = flags.getValue("merge")
-            v.arrows = flags.getValue("arrows")
-            v.large = flags.getValue("large")
-            v.fonts(fonts,weight(AppleFont.RAT),weight(AppleFont.BATTERY))
-            v.hide = flags.getValue("hide")
-            val slots = mask or if (flags.getValue(AUTO_LOCATION)) ClockSlot.LOCATION.bit else 0
-            v.update(live.state,slots,custom,flags.getValue(FOCUS),flags.getValue(CAPSULES),
-                flags.getValue(GLYPHS),flags.getValue(ANIMATE))
+            val builtIn = settingBoolean("style",flags.getValue("style"))
+            val hideApps = settingBoolean(HIDE_APPS,flags.getValue(HIDE_APPS))
+            val notificationSize = settingBoolean(NOTIFICATION_SIZE,flags.getValue(NOTIFICATION_SIZE))
+            v.builtIn = builtIn
+            v.notifications = !hideApps
+            v.notificationScale = if (notificationSize)
+                settingInt(NOTIFICATION_PERCENT,livePercent ?: percent)/100f else 0f
+            v.inside = settingBoolean("inside",flags.getValue("inside"))
+            v.merge = settingBoolean("merge",flags.getValue("merge"))
+            v.arrows = settingBoolean("arrows",flags.getValue("arrows"))
+            v.large = settingBoolean("large",flags.getValue("large"))
+            fun previewWeight(font: AppleFont) = AppleFont.resolve(
+                settingBoolean(font.enabled,flags.getValue(font.enabled)),
+                settingBoolean(font.custom,flags.getValue(font.custom)),
+                settingInt(font.weight,liveWeights[font] ?: weights.getValue(font)))
+            v.fonts(fonts,previewWeight(AppleFont.RAT),previewWeight(AppleFont.BATTERY))
+            v.hide = settingBoolean("hide",flags.getValue("hide"))
+            val savedMask = settingInt("clock_slots",mask)
+            val slots = savedMask or if (settingBoolean(AUTO_LOCATION,flags.getValue(AUTO_LOCATION)))
+                ClockSlot.LOCATION.bit else 0
+            v.update(live.state,slots,settingSymbol(CUSTOM,custom),
+                settingBoolean(FOCUS,flags.getValue(FOCUS)),
+                settingBoolean(CAPSULES,flags.getValue(CAPSULES)),
+                settingBoolean(GLYPHS,flags.getValue(GLYPHS)),
+                settingBoolean(ANIMATE,flags.getValue(ANIMATE)))
         }
     }
 
@@ -302,14 +355,55 @@ internal class Panel : Screen() {
         }
     }
 
-    private fun LazyListScope.iconItems() {
+    private fun LazyListScope.connectionItems() {
+        item { Connection() }
+        update?.let { item { Action("发现新版本 v" + it.version + "  ·  查看更新", Modifier.fillMaxWidth()) { showRelease(it) } } }
+    }
+
+    private fun summary(page: IconPage): String = when (page) {
+        IconPage.CLOCK -> when {
+            mask != 0 -> "已选 ${mask.countOneBits()} 项"
+            custom != Protocol.Symbol.NONE -> custom.title
+            flags.getValue(AUTO_LOCATION) -> "定位补位"
+            flags.getValue(FOCUS) -> "专注联动"
+            flags.getValue(CAPSULES) -> "彩色胶囊"
+            else -> "未设置图标"
+        }
+        IconPage.NOTIFICATIONS -> when {
+            flags.getValue(HIDE_APPS) -> "已隐藏"
+            flags.getValue(NOTIFICATION_SIZE) -> "跟随时钟 $percent%"
+            else -> "系统大小"
+        }
+        IconPage.NETWORK -> when {
+            flags.getValue("large") -> "大号 4G / 5G"
+            flags.getValue("hide") -> "已隐藏角标"
+            else -> "系统制式"
+        }
+        IconPage.BATTERY -> when {
+            flags.getValue(APPLE_BATTERY) -> "SF Pro ${weight(AppleFont.BATTERY)}"
+            flags.getValue("inside") -> "电池内闪电"
+            else -> "系统字体"
+        }
+        IconPage.NAVIGATION -> if (flags.getValue(IMMERSIVE_NAV)) "横条 $handleLengthDp dp" else "沉浸式未开启"
+    }
+
+    private fun LazyListScope.iconItems(open: (IconPage) -> Unit) {
         item {
             GlassCard {
-                Toggle("style","iOS 27 内置图标","替换移动信号、Wi-Fi、电池和充电闪电")
-                Note(styleNote,Modifier.padding(start = 18.dp,end = 18.dp,bottom = 16.dp))
+                Toggle("style","iOS 27 内置图标",styleNote.ifBlank { "替换移动信号、Wi-Fi、电池和充电闪电" })
             }
         }
-        item { Section("时钟与图标") }
+        item {
+            GlassCard {
+                IconPage.entries.forEachIndexed { index, page ->
+                    if (index > 0) Divider()
+                    Entry(page.title,summary(page),page.art,Color(page.tint)) { open(page) }
+                }
+            }
+        }
+    }
+
+    private fun LazyListScope.clockItems() {
         item {
             GlassCard {
                 Entry("时钟后图标",if (mask == 0) "关闭" else "已选 ${mask.countOneBits()} 项", enabled = true) { chooseSlots() }
@@ -319,7 +413,10 @@ internal class Panel : Screen() {
                 Entry("空闲时显示",custom.title) { chooseCustom() }
                 Divider()
                 Toggle(FOCUS,"专注模式联动","跟随就寝、驾驶和游戏模式，普通定时勿扰仍显示月亮")
-                Divider()
+            }
+        }
+        item {
+            GlassCard {
                 Toggle(GLYPHS,"iOS 风格图标","用于时钟旁的状态图标和原位定位箭头")
                 Divider()
                 Toggle(ANIMATE,"图标切换动画","时钟后的图标切换时淡入淡出")
@@ -327,7 +424,9 @@ internal class Panel : Screen() {
                 Toggle(CAPSULES,"彩色时钟胶囊","录屏为红色，通话为绿色，导航为蓝色。部分应用可能无法识别")
             }
         }
-        item { Section("左侧通知") }
+    }
+
+    private fun LazyListScope.notificationItems() {
         item {
             GlassCard {
                 Toggle(HIDE_APPS,"隐藏左侧应用通知图标","下拉仍可查看通知")
@@ -349,27 +448,73 @@ internal class Panel : Screen() {
                 }
             }
         }
-        item { Section("信号与电池") }
+    }
+
+    private fun LazyListScope.batteryItems() {
         item {
             GlassCard {
                 Toggle("inside","电池内显示闪电","需使用横向电池，并将百分比设为电池内显示")
                 Divider()
                 Toggle(APPLE_BATTERY,"电池苹果字体","电池内外的电量百分比使用 SF Pro")
                 WeightControl(AppleFont.BATTERY,"电量")
-                Divider()
+            }
+        }
+    }
+
+    private fun LazyListScope.networkItems() {
+        item {
+            GlassCard {
                 Toggle("hide","隐藏信号角标","隐藏单卡和双卡的制式小字及漫游 R")
                 Divider()
                 Toggle("large","大号网络制式","仅使用移动数据时显示 4G、5G 等制式")
                 Divider()
                 Toggle(APPLE_RAT,"4G / 5G 苹果字体","大号网络制式使用 SF Pro",flags.getValue("large"))
                 if (flags.getValue("large")) WeightControl(AppleFont.RAT,"4G / 5G")
-                Divider()
+            }
+        }
+        item {
+            GlassCard {
                 Toggle("arrows","隐藏流量箭头","隐藏移动数据的收发指示")
                 Divider()
                 Toggle("merge","合并 VPN 标记","只在连接 Wi-Fi 时显示钥匙角标")
             }
         }
-        item { Note("若已安装旧版 KSU 状态栏模块，请先停用，避免重复覆盖图标。",Modifier.padding(horizontal = 9.dp)) }
+    }
+
+    private fun LazyListScope.navigationItems() {
+        item {
+            GlassCard {
+                Toggle(IMMERSIVE_NAV,"沉浸式横条",if (connected) "让应用内容延伸到底部。切换开关后需重启系统界面"
+                    else "连接系统界面后可设置",connected)
+                if (connected && flags.getValue(IMMERSIVE_NAV)) HandleControls()
+            }
+        }
+    }
+
+    @Composable
+    private fun HandleControls() {
+        var length by remember(handleLengthDp) { mutableIntStateOf(handleLengthDp) }
+        var bottom by remember(handleBottomTenths) { mutableIntStateOf(handleBottomTenths) }
+        Divider()
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.fillMaxWidth().height(40.dp).background(colors.sub.copy(.09f),RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.BottomCenter) {
+                Spacer(Modifier.padding(bottom = (bottom / 10f).dp).width(length.dp).height(4.dp)
+                    .background(colors.ink,CircleShape))
+            }
+            AdjustSlider("横条长度","$length dp",length,LENGTH_MIN,LENGTH_MAX,1,{ length = it }, {
+                if (!save { putInt(HANDLE_LENGTH,length) }) length = handleLengthDp
+            })
+            AdjustSlider("距屏幕底部","${bottom / 10}.${bottom % 10} dp",bottom,BOTTOM_MIN,BOTTOM_MAX,1,{ bottom = it }, {
+                if (!save { putInt(HANDLE_BOTTOM,bottom) }) bottom = handleBottomTenths
+            })
+            Action("恢复默认",Modifier.fillMaxWidth()) {
+                if (save { remove(HANDLE_LENGTH); remove(HANDLE_BOTTOM) }) {
+                    length = LENGTH_DEFAULT
+                    bottom = BOTTOM_DEFAULT
+                }
+            }
+        }
     }
 
     private fun chooseSlots() = dialogs.show {
