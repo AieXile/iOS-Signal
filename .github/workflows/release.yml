@@ -1,0 +1,104 @@
+name: 发布 Android APK
+
+on:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 构建正式版并核对标签
+        run: |
+          # 在 GitHub 托管环境使用官方分发地址，保留 Wrapper 的 SHA-256 校验。
+          sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' gradle/wrapper/gradle-wrapper.properties
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0"
+          ./gradlew --no-daemon :app:assembleRelease
+          version=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["elements"][0]["versionName"])' < app/build/outputs/apk/release/output-metadata.json)
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]{1,9}(\.[0-9]{1,9}){0,3}$ || "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::正式版标签须为 v 加数字版本号，当前 APK 版本为 $version"
+            exit 1
+          fi
+
+      - name: 生成更新日志
+        run: |
+          mkdir -p dist
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' HEAD^ 2>/dev/null || true)
+          range=HEAD
+          if [[ -n "$previous" ]]; then
+            range="refs/tags/$previous..HEAD"
+          fi
+          {
+            printf '## %s 更新日志\n\n' "$GITHUB_REF_NAME"
+            git log --no-merges --format='- %s (%h)' "$range" --
+            if [[ -n "$previous" ]]; then
+              printf '\n[完整变更](%s/%s/compare/%s...%s)\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$previous" "$GITHUB_REF_NAME"
+            fi
+          } > dist/CHANGELOG.md
+          cat dist/CHANGELOG.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 签名并验证 APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
+          if [[ -z "$KEYSTORE_BASE64" || -z "$STORE_PASSWORD" ]]; then
+            echo "::error::缺少 ANDROID_KEYSTORE_BASE64 或 ANDROID_STORE_PASSWORD，请按 README 配置签名。"
+            exit 1
+          fi
+          keystore=$(mktemp "$RUNNER_TEMP/keystore.XXXXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          apk="dist/iOS-Signal-$GITHUB_REF_NAME.apk"
+          args=()
+          if [[ -n "$KEY_ALIAS" ]]; then
+            args+=(--ks-key-alias "$KEY_ALIAS")
+          fi
+          export KEY_PASSWORD="${KEY_PASSWORD:-$STORE_PASSWORD}"
+          "$signer" sign --ks "$keystore" "${args[@]}" --ks-pass env:STORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD --out "$apk" "$unsigned"
+          # 保持与 v5.0.28 相同的发布证书，确保用户可以覆盖安装。
+          expected=7a02bbc8b53793f55e92d6a495667579576cc420410b8901b400c08b3655c0ef
+          certs=$("$signer" verify --print-certs "$apk")
+          if ! grep -Fq "certificate SHA-256 digest: $expected" <<< "$certs"; then
+            echo "::error::签名证书与 v5.0.28 不一致，已停止发布。"
+            exit 1
+          fi
+
+      - name: 保存 APK 和更新日志
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: iOS-Signal-${{ github.ref_name }}
+          path: |
+            dist/iOS-Signal-${{ github.ref_name }}.apk
+            dist/CHANGELOG.md
+          if-no-files-found: error
+
+      - name: 发布 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "dist/iOS-Signal-$GITHUB_REF_NAME.apk" \
+            --verify-tag --title "iOS 27 状态栏 $GITHUB_REF_NAME" --notes-file dist/CHANGELOG.md

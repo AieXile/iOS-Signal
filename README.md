@@ -181,6 +181,26 @@ macOS 和 Linux 使用 `./gradlew :app:assembleDebug :app:check`。调试包位�
 
 可传入 `-PsystemUiApk=<路径>` 校验 SystemUI 资源名称，或使用 `-PstyleReferenceApk=<路径>` 比对参考覆盖层 APK。无卡和双卡主卡无服务的图标与旧版参考包存在预期差异。
 
+### 用标签发布正式版
+
+[发布工作流](.github/workflows/release.yml) 在推送正式版标签时构建 APK。请先在仓库的 **Settings → Secrets and variables → Actions** 添加以下 Repository secrets。仅使用原发布密钥，密钥库和密码都不要提交到 Git。
+
+| Secret | 内容 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | 原发布密钥库（如 `.p12`）的单行 Base64 内容 |
+| `ANDROID_STORE_PASSWORD` | 密钥库密码 |
+| `ANDROID_KEY_ALIAS` | 密钥库中有多个私钥时填写发布密钥别名 |
+| `ANDROID_KEY_PASSWORD` | 私钥密码与密钥库密码不同时填写 |
+
+在 `app/build.gradle.kts` 中递增 `versionCode`，更新 `versionName` 并提交。推送包含工作流和版本变更的提交后，给该提交打标签。例如 `versionName` 为 `5.0.29` 时运行以下命令。
+
+```bash
+git tag v5.0.29
+git push origin v5.0.29
+```
+
+标签必须与 APK 版本一致。工作流会核对 v5.0.28 的签名证书，验证通过后将签名 APK 和 `CHANGELOG.md` 保存到 Actions，并创建带 APK 的 GitHub Release。更新日志采用上一个版本标签以来的非合并提交标题，首次发布使用全部非合并提交。应用内更新会读取这份 Release 正文。
+
 ## 致谢
 
 - 液态玻璃导航、按钮、开关、滑块与滚动边缘效果基于 [Kyant0 / AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) 及其示例，遵循 [Apache 2.0 许可](app/src/main/assets/licenses/AndroidLiquidGlass.txt)。
