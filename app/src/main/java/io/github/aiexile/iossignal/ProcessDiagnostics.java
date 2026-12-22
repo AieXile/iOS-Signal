@@ -20,7 +20,7 @@ final class ProcessDiagnostics {
         Thread.setDefaultUncaughtExceptionHandler((thread,error)->{
             try{
                 if(!(error instanceof OutOfMemoryError))
-                    local.edit().putString("appCrash","应用未捕获异常 "+Protocol.VERSION+" "+
+                    local.edit().putString("appCrash","应用未捕获异常 "+BuildConfig.VERSION_NAME+" "+
                         new java.util.Date()+"\n"+ModuleLog.trace(error)).commit();
             }finally{previous.uncaughtException(thread,error);}
         });

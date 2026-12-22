@@ -147,8 +147,8 @@ internal class Panel : Screen() {
     }
 
     override fun refreshUpdate() {
-        update = Releases.cachedUpdate(local.getString("releaseUrl", null), VERSION, local.getString("releaseNotes",""))
-        update?.let { if (!releaseChecks.running() && it.shouldPrompt(VERSION,local.getString("releaseShown",""))) showRelease(it) }
+        update = Releases.cachedUpdate(local.getString("releaseUrl", null), BuildConfig.VERSION_NAME, local.getString("releaseNotes",""))
+        update?.let { if (!releaseChecks.running() && it.shouldPrompt(BuildConfig.VERSION_NAME,local.getString("releaseShown",""))) showRelease(it) }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

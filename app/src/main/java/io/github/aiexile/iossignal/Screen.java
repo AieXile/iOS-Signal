@@ -80,7 +80,7 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
                     summary+="\n\n"+module;
                 else if(mode==MANUAL)summary+="\n\n未收到全模块诊断，请确认系统界面已加载新版模块。";
                 pending="";main.removeCallbacks(timeout);
-                boolean version=Protocol.VERSION.equals(i.getStringExtra("version"));
+                boolean version=BuildConfig.VERSION_NAME.equals(i.getStringExtra("version"));
                 matched=version?i.getIntExtra("features",0)&Match.ALL:-1;
                 runningStyle=i.getBooleanExtra("style",false);
                 textReached=version&&i.getBooleanExtra("textReached",false);
@@ -122,7 +122,7 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
         if(task==MANUAL||(!ok&&autoEnabled()&&(local.getString("report","").isEmpty()
                 ||!result.equals(local.getString("result",""))||System.currentTimeMillis()-local.getLong("last",0)>120000))){
             String time=new SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.CHINA).format(new Date());
-            String report=getString(R.string.title)+" "+Protocol.VERSION+" · "+(task==MANUAL?"手动收集":"自动诊断")+"\n"+time+
+            String report=getString(R.string.title)+" "+BuildConfig.VERSION_NAME+" · "+(task==MANUAL?"手动收集":"自动诊断")+"\n"+time+
                 "\n\n检查结果\n"+result+"\n\n运行环境\n"+environment()+"\n\n模块设置\n"+settings()+
                 (details.isEmpty()?"":"\n\n系统界面反馈\n"+details);
             local.edit().putString("report",report).putString("stamp",time).putString("result",result)
@@ -207,7 +207,7 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
                 boolean requested=releaseChecks.finish();
                 // Save even if the user left the app. A failed check keeps the previous update.
                 if(result.error==null){
-                    boolean newer=result.newerThan(Protocol.VERSION);
+                    boolean newer=result.newerThan(BuildConfig.VERSION_NAME);
                     prefs.edit().putString("releaseUrl",newer?result.url:null)
                         .putString("releaseNotes",newer?result.notes:null).apply();
                 }
@@ -223,8 +223,8 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
             toast(result.error);
             return;
         }
-        if(!result.newerThan(Protocol.VERSION)){
-            toast("暂无新版本 · 当前版本 v"+Protocol.VERSION);
+        if(!result.newerThan(BuildConfig.VERSION_NAME)){
+            toast("暂无新版本 · 当前版本 v"+BuildConfig.VERSION_NAME);
             return;
         }
         if(dialogs.busy())return;
@@ -254,7 +254,7 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
             notes.setText(result.notes);
         }
         dialogs.confirm("发现新版本 v"+result.version,
-            "当前版本 v"+Protocol.VERSION+" · 安装后请重启系统界面",
+            "当前版本 v"+BuildConfig.VERSION_NAME+" · 安装后请重启系统界面",
             result.apk?"下载 APK":"查看发布页",()->openWebLink(result.url),notes);
         local.edit().putString("releaseShown",result.version).apply();
     }

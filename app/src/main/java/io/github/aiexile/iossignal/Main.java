@@ -140,7 +140,7 @@ public final class Main extends XposedModule {
             for(Map.Entry<String,String> item:hooks.entrySet()){
                 lines.append(item.getKey()).append("  ").append(item.getValue()).append('\n');
             }
-            lines.append("模块版本  ").append(Protocol.VERSION)
+            lines.append("模块版本  ").append(BuildConfig.VERSION_NAME)
                 .append("\n设置通道  ").append(prefs!=null?"可用":"未连接")
                 .append("\n堆叠绘制记录  制式=").append(textSeen.get()).append("  箭头=").append(arrowsSeen)
                 .append("  Wi-Fi=").append(wifiSeen.get()).append("  双卡组件=").append(mobileViews.size())
@@ -167,7 +167,7 @@ public final class Main extends XposedModule {
             }
             app.sendBroadcast(new Intent(Protocol.RESPONSE).setPackage(Protocol.APP)
                 .putExtra("probe",nonce).putExtra("ok",ok)
-                .putExtra("version",Protocol.VERSION).putExtra("features",mask)
+                .putExtra("version",BuildConfig.VERSION_NAME).putExtra("features",mask)
                 .putExtra("textReached",plain.typeSeen||textSeen.get())
                 .putExtra("style",styleEnabled).putExtra("styleOk",styleOk).putExtra("styleStatus",styleStatus)
                 .putExtra("clockDetails",clockDetails)
@@ -1227,8 +1227,8 @@ public final class Main extends XposedModule {
     @Override public void onPackageReady(PackageReadyParam p){
         if(!PKG.equals(p.getPackageName()) || !PKG.equals(Application.getProcessName()) || !ready.compareAndSet(false,true))return;
         ui=new Handler(Looper.getMainLooper());
-        ModuleLog.event("模块","进入 SystemUI "+Protocol.VERSION);
-        try{log(Log.INFO,TAG,"SystemUI entry "+Protocol.VERSION+" / API "+Build.VERSION.SDK_INT);}catch(Throwable ignored){}
+        ModuleLog.event("模块","进入 SystemUI "+BuildConfig.VERSION_NAME);
+        try{log(Log.INFO,TAG,"SystemUI entry "+BuildConfig.VERSION_NAME+" / API "+Build.VERSION.SDK_INT);}catch(Throwable ignored){}
         try{
             channel=getRemotePreferences(Protocol.CHANNEL);
             lastProbe=channel.getString("probe","");

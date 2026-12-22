@@ -40,7 +40,7 @@ internal fun LazyListScope.aboutItems(panel: Panel) {
                     else it.clearColorFilter()
                 }
                 Label(panel.getString(R.string.title),22,bold = true)
-                Label("v${Protocol.VERSION}   ·   LSPosed 模块",14,colors.accent,true)
+                Label("v${BuildConfig.VERSION_NAME}   ·   LSPosed 模块",14,colors.accent,true)
                 Label(panel.getString(R.string.about_intro),14,colors.sub,center = true)
                 Divider()
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -46,9 +46,14 @@ jobs:
           if [[ -n "$previous" ]]; then
             range="refs/tags/$previous..HEAD"
           fi
+          notes=$(git tag --list "$GITHUB_REF_NAME" --format='%(if:equals=tag)%(objecttype)%(then)%(contents:body)%(end)')
           {
             printf '## %s 更新日志\n\n' "$GITHUB_REF_NAME"
-            git log --no-merges --format='- %s (%h)' "$range" --
+            if [[ -n "$notes" ]]; then
+              printf '%s\n' "$notes"
+            else
+              git log --no-merges --format='- %s (%h)' "$range" --
+            fi
             if [[ -n "$previous" ]]; then
               printf '\n[完整变更](%s/%s/compare/%s...%s)\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$previous" "$GITHUB_REF_NAME"
             fi
