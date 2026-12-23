@@ -5,7 +5,7 @@ final class KeyMark {
     static final class Generation {
         private final Paint main=new Paint(Paint.ANTI_ALIAS_FLAG), small=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Rect bounds=new Rect();
-        private final RatGlyphs.Glyph system5G,systemA;
+        private final RatGlyphs.Glyph system5G,systemA,systemPlus;
         private RatGlyphs marks;
         private Typeface lastFace;
         private float fitted;
@@ -26,6 +26,8 @@ final class KeyMark {
             small.setTextSize(.72f*RatGlyphs.EM);
             system5G=RatGlyphs.glyph(main,"5G");
             systemA=RatGlyphs.glyph(small,"A");
+            // One glyph keeps the crossing at the same opacity as the arms.
+            systemPlus=RatGlyphs.glyph(main,"+");
         }
         private void glyph(Canvas c,RatGlyphs.Glyph glyph,float left,float bottom,float scale){
             int saved=c.save();
@@ -53,8 +55,9 @@ final class KeyMark {
                 suffix=='A'?(system5G.left()+system5G.width())*unit:main.measureText(label,0,2);
             float side=.70f*height;
             float gap=.045f*em;
+            RatGlyphs.Glyph plus=apple?marks.plus:systemPlus;
             float extra=suffix=='A'?(apple?marks.a.width()*side/marks.a.height():systemA.width()*unit):
-                suffix=='+'?(apple?marks.plus.width()*side/marks.plus.height():side):0;
+                suffix=='+'?plus.width()*side/plus.height():0;
             float left=start+4.1f*d;
             float sx=Math.min(1f,(width-4.1f*d-.4f*d*scale)/(pair+(extra==0?0:gap+extra)));
             if(!(sx>0))return false;
@@ -81,12 +84,7 @@ final class KeyMark {
                     else glyph(c,systemA,x,bottom,unit);
                 }else if(suffix=='+'){
                     if(label.charAt(0)=='5')bottom-=.06f*height;
-                    if(apple)glyph(c,marks.plus,x,bottom,side/marks.plus.height());
-                    else{
-                        float inset=side*.36f;
-                        c.drawRect(x+inset,bottom-side,x+side-inset,bottom,small);
-                        c.drawRect(x,bottom-side+inset,x+side,bottom-inset,small);
-                    }
+                    glyph(c,plus,x,bottom,side/plus.height());
                 }
             }finally{c.restoreToCount(save);}
             return true;

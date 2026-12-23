@@ -20,7 +20,11 @@ final class ImmersiveNavigation {
     private static final int GESTURAL=2;
     private final Field mode,providers,bottom,radius,height;
     private final Method type,size,setSize;
-    private final Set<View> handles=Collections.newSetFromMap(new WeakHashMap<>());
+    private record Dimensions(int width,int height,int radius,int bottom){}
+    private final WeakHashMap<View,Dimensions> handles=new WeakHashMap<>();
+    private final Set<Object> bars=Collections.newSetFromMap(new WeakHashMap<>());
+    private final Method reposition;
+    private final Field frame;
     private int lengthDp=Protocol.LENGTH_DEFAULT,bottomTenths=Protocol.BOTTOM_DEFAULT;
     private volatile boolean ready;
     private volatile String insetStatus="等待导航栏窗口",handleStatus="等待手势横条";
@@ -38,6 +42,10 @@ final class ImmersiveNavigation {
         Method layout=Match.instance(bar,true,"getBarLayoutParamsForRotation",LayoutParams.class,int.class,WindowMetrics.class);
         Method attach=Match.instance(handle,true,"onAttachedToWindow",void.class);
         mode=field(bar,"mNavBarMode",int.class);
+        frame=bar.getDeclaredField("mFrame");
+        frame.setAccessible(true);
+        reposition=Match.instance(bar,true,"repositionNavigationBar",void.class,int.class);
+        reposition.setAccessible(true);
         bottom=field(handle,"mHandleBottom",int.class);
         radius=field(handle,"mRadius",int.class);
         height=field(handle,"mHeight",int.class);
@@ -50,6 +58,7 @@ final class ImmersiveNavigation {
         module.hook(layout).intercept(chain->{
             Object result=chain.proceed();
             if(ready&&!NAV.paused()&&result instanceof LayoutParams params)try{
+                bars.add(chain.getThisObject());
                 insetStatus=adjustInsets(mode.getInt(chain.getThisObject()),params);
             }catch(Exception e){insetStatus="占位调整失败";NAV.error("导航栏占位",e);}
             return result;
@@ -88,7 +97,7 @@ final class ImmersiveNavigation {
         if(lengthDp==length&&bottomTenths==gap)return;
         lengthDp=length;
         bottomTenths=gap;
-        for(View view:handles)if(view.isAttachedToWindow())try{
+        for(View view:handles.keySet())if(view.isAttachedToWindow())try{
             applyDimensions(view);
         }catch(Exception e){handleStatus="尺寸调整失败";NAV.error("手势横条",e);}
     }
@@ -97,8 +106,37 @@ final class ImmersiveNavigation {
         ViewGroup.LayoutParams lp=view.getLayoutParams();
         if(lp==null||lp.width<=0||view.getId()==View.NO_ID||
                 !"home_handle".equals(view.getResources().getResourceEntryName(view.getId())))return;
-        handles.add(view);
+        if(!handles.containsKey(view))
+            handles.put(view,new Dimensions(lp.width,height.getInt(view),radius.getInt(view),bottom.getInt(view)));
         applyDimensions(view);
+    }
+
+    void restore(){
+        if(!ready)return;
+        ready=false;
+        boolean restored=true;
+        for(var entry:handles.entrySet())try{
+            View view=entry.getKey();
+            Dimensions original=entry.getValue();
+            height.setInt(view,original.height());
+            radius.setInt(view,original.radius());
+            bottom.setInt(view,original.bottom());
+            ViewGroup.LayoutParams lp=view.getLayoutParams();
+            if(lp!=null&&lp.width!=original.width()){
+                lp.width=original.width();
+                view.setLayoutParams(lp);
+            }
+            view.invalidate();
+        }catch(Exception|LinkageError e){restored=false;ModuleLog.error("恢复手势横条",e);}
+        handles.clear();
+        handleStatus=restored?"已恢复系统尺寸":"部分横条恢复失败";
+        // Let SystemUI rebuild all rotation-specific providers with our hook dormant.
+        insetStatus="已停止调整占位";
+        for(Object bar:bars)try{
+            if(frame.get(bar) instanceof View v&&v.isAttachedToWindow()&&v.getDisplay()!=null)
+                reposition.invoke(bar,v.getDisplay().getRotation());
+        }catch(Exception|LinkageError e){insetStatus="恢复占位失败";ModuleLog.error("恢复导航栏占位",e);}
+        bars.clear();
     }
 
     private void applyDimensions(View view)throws IllegalAccessException{

@@ -96,7 +96,12 @@ final class NetworkWatch {
                         ModuleLog.event("屏幕",Intent.ACTION_SCREEN_OFF.equals(intent.getAction())?"熄屏":
                             Intent.ACTION_USER_PRESENT.equals(intent.getAction())?"解锁":"亮屏");
                         if(Intent.ACTION_SCREEN_OFF.equals(intent.getAction()))worker.removeCallbacks(repeat);
-                        else {signal();schedule();}
+                        else {
+                            // Sample on the worker now, then verify after callbacks settle.
+                            sample();
+                            signal();
+                            schedule();
+                        }
                     }
                 },events,null,worker,Context.RECEIVER_NOT_EXPORTED);
             }catch(RuntimeException ignored){ModuleLog.error("屏幕监听",ignored);}

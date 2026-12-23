@@ -29,7 +29,7 @@ final class Protection {
         Exits(long now,long elapsed,int pid,long restart){
             this.now=now;
             boot=now-elapsed;
-            manualPid=restart>0&&restart<=elapsed&&elapsed-restart<=10_000?pid:0;
+            manualPid=restart>0&&restart<=elapsed&&elapsed-restart<=WINDOW?pid:0;
             manualTime=boot+restart;
         }
         boolean add(int pid,long timestamp,boolean fault){

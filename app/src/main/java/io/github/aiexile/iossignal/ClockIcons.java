@@ -20,8 +20,9 @@ final class ClockIcons {
     private int mask;
     private boolean sync,hideApps,glyphs,animate,focusEnabled;
     private Boolean locationActive;
+    private int locationRevision;
     private boolean keyguard;
-    void installKeyguard(XposedInterface module,ClassLoader cl)throws Exception{
+    void installKeyguard(XposedInterface module,ClassLoader cl,Runnable onUnlock)throws Exception{
         Class<?> type=Match.owner(cl,Protocol.SYSTEM+".statusbar.policy.KeyguardStateControllerImpl");
         Method method=Match.instance(type,true,"notifyKeyguardState",void.class,boolean.class,boolean.class);
         android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -31,6 +32,8 @@ final class ClockIcons {
             main.post(()->{
                 if(keyguard==showing)return;
                 keyguard=showing;
+                if(!showing)try{onUnlock.run();}
+                catch(RuntimeException|LinkageError e){ModuleLog.error("解锁刷新制式",e);}
                 for(ViewGroup row:rows.keySet()){
                     TextView time=clock(row);
                     if(time!=null)refreshVisibility(row,time);
@@ -43,22 +46,32 @@ final class ClockIcons {
         Class<?> controller=Match.owner(cl,Protocol.SYSTEM+".statusbar.phone.ui.StatusBarIconControllerImpl");
         Method method=Match.instance(controller,true,"setIconVisibility",void.class,String.class,boolean.class);
         android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
-        Runnable settled=()->captureLocation("请求后250ms");
+        Runnable settled=()->{
+            rescanLocation();
+            captureLocation("请求后250ms");
+        };
         module.hook(method).intercept(chain->{
             Object result=chain.proceed();
             if("location".equals(chain.getArg(0))){
                 boolean shown=(boolean)chain.getArg(1);
                 main.post(()->{
+                    // A reused ImageView can receive a new drawable without a layout.
+                    rescanLocation();
+                    main.removeCallbacks(settled);
+                    if(shown)main.postDelayed(settled,250);
                     if(locationActive!=null&&locationActive==shown)return;
                     locationActive=shown;
                     DisplayHistory.location.add("系统请求定位="+shown);
-                    main.removeCallbacks(settled);
-                    if(shown)main.postDelayed(settled,250);
                     if((mask&ClockSlot.LOCATION.bit)!=0)changed();
                 });
             }
             return result;
         });
+    }
+    private void rescanLocation(){
+        if(LOCATION.paused()||BADGE.paused())return;
+        locationRevision++;
+        for(ViewGroup row:rows.keySet())row.postInvalidateOnAnimation();
     }
     private Protocol.Symbol custom=Protocol.Symbol.NONE,focus=Protocol.Symbol.NONE;
     private ClockGlyph arrow;
@@ -235,7 +248,9 @@ final class ClockIcons {
             leftLocations.remove(row);
             try{location.bind(null);}catch(RuntimeException|LinkageError e){ModuleLog.error("恢复左侧定位",e);}
         }
+        private int scannedRevision=-1;
         @Override public void onGlobalLayout(){
+            scannedRevision=locationRevision;
             if(LOCATION.paused()||BADGE.paused())return;
             try{
                 boolean tracking=(mask&ClockSlot.LOCATION.bit)!=0||clocks.clockOffsetY(time)!=0;
@@ -264,7 +279,10 @@ final class ClockIcons {
                 sourceVisible=visible;
                 boolean now=badgeEligible(row,time,visible);
                 if(LOCATION.paused())releasePin();
-                else try{syncPin(visible);}catch(RuntimeException|LinkageError e){
+                else try{
+                    if(scannedRevision!=locationRevision)onGlobalLayout();
+                    syncPin(visible);
+                }catch(RuntimeException|LinkageError e){
                     LOCATION.error("定位绘制",e);
                     releasePin();
                 }

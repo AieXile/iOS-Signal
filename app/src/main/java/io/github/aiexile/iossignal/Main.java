@@ -459,6 +459,13 @@ public final class Main extends XposedModule {
             return result;
         });
     }
+    private void onUnlock(){
+        for(ViewGroup host:mobileViews){
+            Gap gap=gapOf(host);
+            if(gap!=null)gap.entering=0;
+        }
+        updateMobiles();
+    }
     private void updateMobiles(){
         plain.settings(hide,arrows,large,cell,wifi,ratWeight);
         try{if(roamState!=null)writeState.invoke(roamState,Boolean.valueOf(hide));}catch(Throwable ignored){ModuleLog.error("漫游写入",ignored);}
@@ -567,6 +574,8 @@ public final class Main extends XposedModule {
             if(changed){
                 transfer=next>0&&reserved>0&&!compact.contains(host);
                 beforeFade=present&&transfer;
+                // Start at Wi-Fi departure, never at window visibility changes.
+                entering=!present&&transfer&&host.isShown()&&android.animation.ValueAnimator.areAnimatorsEnabled()?now:0;
             }
             measuredWifi=present;managed=true;reserved=next;
             int base=originalMargins.computeIfAbsent(content,k->lp.getMarginEnd());
@@ -669,7 +678,7 @@ public final class Main extends XposedModule {
                 if(draw!=labelShown){
                     labelShown=draw;
                     ModuleLog.event("堆叠大字","预绘制条件="+draw+" 预留="+reserved+" 制式="+rat);
-                    entering=draw&&android.animation.ValueAnimator.areAnimatorsEnabled()?SystemClock.uptimeMillis():0;
+                    if(!host.isShown()||!content.isShown())entering=0;
                     host.invalidate();
                 }
             }catch(Throwable ignored){
@@ -1374,6 +1383,8 @@ public final class Main extends XposedModule {
     }
     private void protectionChanged(String message){
         if(!message.equals(Protection.notice()))return;
+        if(navigation!=null&&Protection.Feature.NAV.paused())try{navigation.restore();}
+        catch(RuntimeException|LinkageError e){ModuleLog.error("恢复导航栏",e);}
         try{
             if(battery!=null&&Protection.Feature.BATTERY.paused())battery.stop();
             if(Protection.Feature.VPN.paused()){refreshVpn();redraw();}
@@ -1415,7 +1426,7 @@ public final class Main extends XposedModule {
             install("时钟区域诊断",cl,loader->clocks.diagnostics.installArea(this,loader));
             install("ColorOS 时钟测量",cl,loader->clocks.installMeasure(this,loader));
             install("时钟后图标",cl,loader->clockIcons.installStatus(this,loader));
-            install("锁屏隐藏时钟后图标",cl,loader->clockIcons.installKeyguard(this,loader));
+            install("锁屏隐藏时钟后图标",cl,loader->clockIcons.installKeyguard(this,loader,this::onUnlock));
             install("定位自动补位",cl,loader->clockIcons.installLocation(this,loader));
             install("时钟胶囊",cl,loader->clocks.installCapsule(this,loader));
             install("录屏状态",cl,loader->clockIcons.events.installRecording(this,loader));

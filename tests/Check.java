@@ -423,7 +423,12 @@ public class Check {
         Protection.Exits duplicate=new Protection.Exits(now,60_000,0,0);
         for(int i=0;i<3;i++)if(duplicate.add(12,now-1000,true))
             throw new AssertionError("same exit repeated");
-        Protection.Exits expired=new Protection.Exits(now,60_000,25,49_999);
+        for(int age:new int[]{10_001,15_000,20_000}){
+            Protection.Exits marked=new Protection.Exits(now,60_000,25,60_000-age);
+            if(marked.add(27,now-1000,true)||marked.add(26,now-4000,true)||marked.add(25,now-age,true))
+                throw new AssertionError("manual restart inside crash window "+age);
+        }
+        Protection.Exits expired=new Protection.Exits(now,60_000,25,39_999);
         if(expired.add(26,now-1000,true)||expired.add(25,now-3000,true)||!expired.add(24,now-4000,true))
             throw new AssertionError("restart marker must expire");
         Protection.Failures errors=new Protection.Failures();
@@ -557,6 +562,7 @@ public class Check {
         if(!images)compose(text);
         String[][] common={
             {"/navigationbar/views/NavigationBar; extends","getBarLayoutParamsForRotation(ILandroid/view/WindowMetrics;)Landroid/view/WindowManager$LayoutParams;"},
+            {"/navigationbar/views/NavigationBar; extends","repositionNavigationBar(I)V"},
             {"/gesture/sidegesture/OplusNavigationHandle; extends","onAttachedToWindow()V"},
             {"/gesture/sidegesture/OplusNavigationHandle; extends","onDraw(Landroid/graphics/Canvas;)V"},
             {"/HorizontalBatteryContentDrawable; extends","drawContent(Landroid/graphics/Canvas;Landroid/graphics/RectF;)V"},
