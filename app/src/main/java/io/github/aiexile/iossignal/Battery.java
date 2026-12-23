@@ -8,6 +8,7 @@ import android.widget.ImageView;
 import android.widget.TextView;
 import java.lang.reflect.*;
 import java.util.*;
+import static io.github.aiexile.iossignal.Protection.Feature.BATTERY;
 
 /** Keep each battery's state separate across status bar, shade and lock screen. */
 final class Battery {
@@ -33,6 +34,7 @@ final class Battery {
         int lastId;
         Drawable glyph;
         final InlineCharge inline=new InlineCharge();
+        final Protection.Layout changes=new Protection.Layout();
     }
     private static Field field(Class<?> type,String name,Class<?> expected)throws Exception{
         Field f=type.getDeclaredField(name);
@@ -76,7 +78,13 @@ final class Battery {
         }
     }
     void start(boolean value,int weight){enabled=true;settings(value,weight);}
+    void stop(){
+        if(!enabled)return;
+        try{settings(false,0);}
+        finally{enabled=false;}
+    }
     void settings(boolean value,int weight){
+        if(!enabled)return;
         inside=value;
         if(weight!=digitWeight){
             // Restore the true system face before storing a different SF Pro instance.
@@ -122,7 +130,12 @@ final class Battery {
     private void schedule(ViewGroup host,Slot slot){
         if(slot.posted||!host.isAttachedToWindow())return;
         slot.posted=true;
-        host.post(()->{slot.posted=false;if(host.isAttachedToWindow())changed(host);});
+        slot.changes.changed(BATTERY);
+        host.post(()->{
+            slot.posted=false;
+            try{if(host.isAttachedToWindow())changed(host);}
+            catch(RuntimeException|LinkageError e){BATTERY.error("电池刷新",e);}
+        });
     }
     private int resource(ViewGroup host,Object model)throws Exception{
         if(model==null||!visible.getBoolean(model))return 0;
@@ -189,7 +202,7 @@ final class Battery {
                 if(charge.getVisibility()==View.VISIBLE){slot.hidden=true;charge.setVisibility(View.GONE);}
             }else restore(slot,charge,charging);
             if(previousHidden!=slot.hidden)ModuleLog.event("内置充电","接管外置图标="+slot.hidden);
-        }catch(Throwable error){ModuleLog.error("充电布局",error);
+        }catch(Throwable error){BATTERY.error("充电布局",error);
             lastError=Match.reason(error);slot.inline.reset();
             restore(slot,charge,charging);
         }
@@ -230,7 +243,7 @@ final class Battery {
                 externalFaces.put(view,view.getTypeface());
                 view.setTypeface(digits);
             }
-        }catch(Exception error){ModuleLog.error("外置电量字体",error);
+        }catch(Exception error){BATTERY.error("外置电量字体",error);
             lastError=Match.reason(error);
         }
     }
@@ -271,7 +284,7 @@ final class Battery {
                 slot.lastId=id;
             }
             ready=mark.inline(external?null:canvas,rect,(String)level.get(content),(Paint)paint.get(content),slot.glyph);
-        }catch(Throwable error){ModuleLog.error("充电绘制",error);lastError=Match.reason(error);}
+        }catch(Throwable error){BATTERY.error("充电绘制",error);lastError=Match.reason(error);}
         slot.inline.record(content,id,ready);
         if(ready?external:slot.hidden)schedule(host,slot);
         return ready&&!external;

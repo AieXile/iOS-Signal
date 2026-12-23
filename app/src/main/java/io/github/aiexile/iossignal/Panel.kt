@@ -3,18 +3,20 @@ package io.github.aiexile.iossignal
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kyant.backdrop.catalog.components.*
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawPlainBackdrop
 import android.content.SharedPreferences
 import android.os.Bundle
 import androidx.activity.compose.setContent
@@ -22,12 +24,20 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.platform.LocalDensity
 import io.github.aiexile.iossignal.Protocol.*
+import top.yukonga.miuix.kmp.nav.core.NavDisplay
+import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
+import top.yukonga.miuix.kmp.nav.core.NavKey
+import top.yukonga.miuix.kmp.nav.core.navBackStackOf
+import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
+import top.yukonga.miuix.kmp.nav.transition.NavTransitions
+import top.yukonga.miuix.kmp.nav.transition.navTransitionSource
 import kotlinx.coroutines.launch
 
 private val titles = listOf("大小位置", "图标与导航", "机型预设", "关于")
 private val labels = listOf("布局", "图标", "预设", "关于")
 private val icons = listOf(Art.Adjust, Art.Icons, Art.Phone, Art.Info)
-private enum class IconPage(val title: String, val art: Art, val tint: Long) {
+private data object PanelHome : NavKey, java.io.Serializable
+private enum class IconPage(val title: String, val art: Art, val tint: Long) : NavKey {
     CLOCK("时钟与图标", Art.Clock, 0xFF347EFF),
     NOTIFICATIONS("左侧通知", Art.Notifications, 0xFF805AE7),
     NETWORK("信号与网络", Art.Signal, 0xFF009C94),
@@ -62,6 +72,7 @@ internal class Panel : Screen() {
     private var handleLengthDp by mutableIntStateOf(LENGTH_DEFAULT)
     private var handleBottomTenths by mutableIntStateOf(BOTTOM_DEFAULT)
     private var status by mutableStateOf("")
+    private var warning by mutableStateOf("")
     private var styleNote by mutableStateOf("")
     private var update by mutableStateOf<Releases?>(null)
     var modelName by mutableStateOf("")
@@ -72,64 +83,104 @@ internal class Panel : Screen() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         enableEdgeToEdge()
+        // ColorOS 17 only delivered the initial BackEvent until the attached window
+        // received a layout update. Keep the existing IME mode and window format.
+        if (android.os.Build.VERSION.SDK_INT == 37) {
+            window.decorView.post { window.attributes = window.attributes }
+        }
         ClockGlyph.load(resources)
         catalog = Presets(this, state)
         modelName = device()
         DeviceNames.whenReady(this) { modelName = device() }
         Thread({ runCatching { CommunityKey.get(applicationContext) } }, "PrepareCommunityKey").start()
         setContent {
-            var page by rememberSaveable { mutableIntStateOf(0) }
-            var iconPage by rememberSaveable { mutableStateOf<IconPage?>(null) }
-            val scroll = List(4) { rememberLazyListState() }
-            val scope = rememberCoroutineScope()
-            LaunchedEffect(page) { if (page == 2) catalog.enter() }
-            val detail = iconPage
-            if (page == 1 && detail != null) {
-                val preview = detail != IconPage.NAVIGATION
-                GlassPage(detail.title, rememberLazyListState(), onBack = { iconPage = null },
-                    pinned = if (preview) { fraction -> PinnedPreview(fraction) } else null) {
-                    if (preview) {
-                        item { Spacer(Modifier.height(103.dp)) }
-                        if (!connected) item { Note("未连接时仅供预览，修改不会保存。",Modifier.padding(horizontal = 10.dp)) }
-                    }
-                    when (detail) {
-                        IconPage.CLOCK -> clockItems()
-                        IconPage.NOTIFICATIONS -> notificationItems()
-                        IconPage.NETWORK -> networkItems()
-                        IconPage.BATTERY -> batteryItems()
-                        IconPage.NAVIGATION -> navigationItems()
-                    }
-                }
-                return@setContent
-            }
-            GlassPage(titles[page], scroll[page], tabs = { layer ->
-                LiquidBottomTabs({ page }, { page = it }, layer, titles.size, monochrome = colors.monochrome) {
-                    titles.forEachIndexed { i, title ->
-                        LiquidBottomTab({
-                            if (page == i) scope.launch { scroll[i].animateScrollToItem(0) }
-                            page = i
-                        }, Modifier.semantics { selected = page == i; contentDescription = title }) {
-                            Symbol(icons[i], side = 20.dp)
-                            val size = (11f / LocalDensity.current.fontScale.coerceAtLeast(1f)).sp
-                            androidx.compose.foundation.text.BasicText(labels[i],
-                                style = androidx.compose.ui.text.TextStyle(color = colors.ink, fontSize = size,
-                                    fontWeight = FontWeight.SemiBold), maxLines = 1)
+            val stack = rememberSaveable { navBackStackOf(PanelHome) }
+            val preview = remember { BackPreview() }
+            val radius = rememberNavSystemCornerRadius()
+            NavDisplay(backStack = stack, transition = NavTransitions.Expansion,
+                effects = NavDisplayEffects(cornerClipRadius = radius),
+                modifier = Modifier.background(lerp(appearance.palette.background, Color.Black, .3f))
+                    .graphicsLayer { preview.transform(this, radius) }) {
+                entry<PanelHome> {
+                    Home(covered = stack.last() != PanelHome) { target ->
+                        if (stack.last() == PanelHome) {
+                            preview.reset()
+                            stack.add(target)
                         }
                     }
                 }
-            }, pinned = if (page == 1) { fraction -> PinnedPreview(fraction) } else null) {
-                if (page < 2) {
-                    if (page == 0) item { LivePreview() } else item { Spacer(Modifier.height(103.dp)) }
-                    if (page == 0) connectionItems()
-                }
-                when (page) {
-                    0 -> layoutItems(this@Panel)
-                    1 -> {
-                        iconItems { iconPage = it }
+                entry<IconPage> { detail ->
+                    val covered = stack.last() != detail
+                    val back: () -> Unit = {
+                        if (stack.last() == detail) stack.removeAt(stack.lastIndex)
                     }
-                    2 -> presetItems(this@Panel, scroll[2])
+                    preview.Handler(enabled = !covered && !dialogs.busy(), onBack = back)
+                    IconDetail(detail, covered, back)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun Home(covered: Boolean, open: (IconPage) -> Unit) {
+        val pager = rememberPagerState { titles.size }
+        val scroll = List(titles.size) { rememberLazyListState() }
+        val scope = rememberCoroutineScope()
+        LaunchedEffect(pager.settledPage) { if (pager.settledPage == 2) catalog.enter() }
+        GlassTabs(pager, covered, tabs = { layer ->
+            LiquidBottomTabs(
+                selectedTabIndex = { pager.targetPage },
+                pagePosition = { pager.currentPage + pager.currentPageOffsetFraction },
+                onTabSelected = { pager.animateScrollToPage(it) },
+                backdrop = layer, tabsCount = titles.size, monochrome = colors.monochrome
+            ) {
+                titles.forEachIndexed { i, title ->
+                    LiquidBottomTab({
+                        scope.launch {
+                            if (pager.currentPage == i && !pager.isScrollInProgress) scroll[i].animateScrollToItem(0)
+                            else pager.animateScrollToPage(i)
+                        }
+                    }, Modifier.semantics { selected = pager.currentPage == i; contentDescription = title }) {
+                        Symbol(icons[i], side = 20.dp)
+                        val size = (11f / LocalDensity.current.fontScale.coerceAtLeast(1f)).sp
+                        androidx.compose.foundation.text.BasicText(labels[i],
+                            style = androidx.compose.ui.text.TextStyle(color = colors.ink, fontSize = size,
+                                fontWeight = FontWeight.SemiBold), maxLines = 1)
+                    }
+                }
+            }
+        }) { index, wallpaper ->
+            GlassPage(titles[index], scroll[index], tabWallpaper = wallpaper,
+                pinned = if (index == 1) { fraction -> PinnedPreview(fraction) } else null) {
+                if (index < 2) {
+                    if (index == 0) item { LivePreview() } else item { Spacer(Modifier.height(103.dp)) }
+                    if (index == 0) connectionItems()
+                }
+                when (index) {
+                    0 -> layoutItems(this@Panel)
+                    1 -> iconItems(open)
+                    2 -> presetItems(this@Panel, scroll[index])
                     3 -> aboutItems(this@Panel)
                 }
+            }
+        }
+    }
+
+    @Composable
+    private fun IconDetail(detail: IconPage, covered: Boolean, onBack: () -> Unit) {
+        val preview = detail != IconPage.NAVIGATION
+        GlassPage(detail.title, rememberLazyListState(), onBack = onBack, covered = covered,
+            pinned = if (preview) { fraction -> PinnedPreview(fraction) } else null) {
+            if (preview) {
+                item { Spacer(Modifier.height(103.dp)) }
+                if (!connected) item { Note("未连接时仅供预览，修改不会保存。",Modifier.padding(horizontal = 10.dp)) }
+            }
+            when (detail) {
+                IconPage.CLOCK -> clockItems()
+                IconPage.NOTIFICATIONS -> notificationItems()
+                IconPage.NETWORK -> networkItems()
+                IconPage.BATTERY -> batteryItems()
+                IconPage.NAVIGATION -> navigationItems()
             }
         }
     }
@@ -159,6 +210,7 @@ internal class Panel : Screen() {
     fun catalogChanged() { catalogVersion++ }
 
     override fun refreshPage() {
+        warning = protection.orEmpty()
         try {
             val framework = service
             val p = framework?.getRemotePreferences("icons")
@@ -297,12 +349,12 @@ internal class Panel : Screen() {
             Row(Modifier.clickable(interactionSource = null, indication = null) { diagnostics() }
                 .padding(18.dp,14.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                val ready = connected && (available < 0 || available == Match.ALL)
+                val ready = connected && warning.isEmpty() && (available < 0 || available == Match.ALL)
                 val dot = if (colors.monochrome) {
                     if (ready) Modifier.background(colors.ink, CircleShape) else Modifier.border(1.5.dp, colors.sub, CircleShape)
                 } else Modifier.background(if (ready) Color(0xFF21B77E) else Color(0xFFF59D33), CircleShape)
                 Spacer(Modifier.size(9.dp).then(dot))
-                Label(status,14,modifier = Modifier.weight(1f))
+                Label(if (warning.isEmpty()) status else "运行保护已生效  ·  查看诊断",14,modifier = Modifier.weight(1f))
                 Symbol(Art.Next,colors.sub,16.dp)
             }
         }
@@ -357,6 +409,19 @@ internal class Panel : Screen() {
 
     private fun LazyListScope.connectionItems() {
         item { Connection() }
+        if (warning.isNotEmpty()) item {
+            GlassCard {
+                Column(Modifier.padding(18.dp,15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Label(if (warning == Protection.BOOT) "启动保护" else "部分功能已暂停",16,colors.warn,true)
+                    Note(warning)
+                    Note("已保留你的设置。建议先收集适配信息并检查冲突模块，确认后再重启系统界面重试。")
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Action("查看诊断", Modifier.weight(1f)) { diagnostics() }
+                        Action("重启重试", Modifier.weight(1f)) { restart() }
+                    }
+                }
+            }
+        }
         update?.let { item { Action("发现新版本 v" + it.version + "  ·  查看更新", Modifier.fillMaxWidth()) { showRelease(it) } } }
     }
 
@@ -394,10 +459,19 @@ internal class Panel : Screen() {
             }
         }
         item {
-            GlassCard {
+            // Include the card's glass (without its labels) in the source captured by Expansion.
+            val glass = rememberLayerBackdrop()
+            GlassCard(exportedBackdrop = glass) {
                 IconPage.entries.forEachIndexed { index, page ->
                     if (index > 0) Divider()
-                    Entry(page.title,summary(page),page.art,Color(page.tint)) { open(page) }
+                    val top = if (index == 0) glassCardRadius else 0.dp
+                    val bottom = if (index == IconPage.entries.lastIndex) glassCardRadius else 0.dp
+                    val outline = RoundedCornerShape(top, top, bottom, bottom)
+                    Entry(page.title, summary(page), page.art, Color(page.tint),
+                        modifier = Modifier.navTransitionSource(
+                            page, cornerRadius = maxOf(top, bottom), containerColor = colors.background,
+                            shape = outline
+                        ).drawPlainBackdrop(glass, { outline }, {})) { open(page) }
                 }
             }
         }
@@ -408,7 +482,7 @@ internal class Panel : Screen() {
             GlassCard {
                 Entry("时钟后图标",if (mask == 0) "关闭" else "已选 ${mask.countOneBits()} 项", enabled = true) { chooseSlots() }
                 Divider()
-                Toggle(AUTO_LOCATION,"定位自动补位","时钟旁有空位时显示定位，否则留在原位")
+                Toggle(AUTO_LOCATION,"定位自动补位","时钟旁有空位时显示定位，已有图标时隐藏左侧重复的定位图标")
                 Divider()
                 Entry("空闲时显示",custom.title) { chooseCustom() }
                 Divider()

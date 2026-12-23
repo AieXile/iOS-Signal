@@ -60,6 +60,8 @@ final class Preview extends View {
         collect(right,"other",6);
         for(Protocol.ClockSlot slot:Protocol.ClockSlot.values()){
             if((active&slot.bit)==0||slot.glyph==next||slot==Protocol.ClockSlot.ZEN&&mode!=Protocol.Symbol.NONE)continue;
+            if(slot==Protocol.ClockSlot.LOCATION&&state.getBoolean("leftLocation")
+                    &&Protocol.ClockSlot.replaceLeftLocation(mask,true,next!=Protocol.Symbol.NONE))continue;
             right.add(mark(slot.glyph,glyphs&&slot==Protocol.ClockSlot.LOCATION));
         }
         invalidate();

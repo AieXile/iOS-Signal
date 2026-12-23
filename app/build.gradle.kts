@@ -30,13 +30,13 @@ android {
         minSdk = 33
         targetSdk = 37
         buildConfigField("String", "PRESET_ENDPOINT", "\"$presetEndpoint\"")
-        versionCode = 79
-        versionName = "5.0.29"
+        versionCode = 84
+        versionName = "5.0.34"
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     androidResources {
@@ -49,6 +49,7 @@ android {
 dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.foundation:foundation:1.13.0")
+    implementation("top.yukonga.miuix.kmp:miuix-nav:0.9.5-rc06")
     implementation("io.github.kyant0:backdrop:2.0.2")
     implementation("io.github.kyant0:shapes:1.2.1")
     compileOnly("io.github.libxposed:api:102.0.0")

@@ -5,6 +5,7 @@ import android.view.*;
 import android.widget.*;
 import java.lang.ref.WeakReference;
 import java.util.*;
+import static io.github.aiexile.iossignal.Protection.Feature.PLAIN;
 
 /** Non-stacked signal. All mutable display state belongs to one host/SIM. */
 final class PlainMobile {
@@ -15,14 +16,16 @@ final class PlainMobile {
     private final Map<View,String> models=new WeakHashMap<>();
     boolean imageBinding;
     private final Set<ViewGroup> unsupported=Collections.newSetFromMap(new WeakHashMap<>());
-    private boolean hide=true,arrows=true,large;
+    private boolean hide=true,arrows=true;
+    private String disabled="等待设置";
     private int ratWeight;
     private KeyMark.Generation painter;
     boolean typeSeen,roamSeen,arrowSeen,largeSeen;
 
-    void settings(boolean hide,boolean arrows,boolean large,int ratWeight){
+    void settings(boolean hide,boolean arrows,boolean large,boolean cell,boolean wifi,int ratWeight){
         this.ratWeight=ratWeight;
-        this.hide=hide;this.arrows=arrows;this.large=large;
+        this.hide=hide;this.arrows=arrows;
+        disabled=!large?"设置关闭":!cell?"未检测到移动数据":wifi?"检测到Wi-Fi":null;
         for(WeakReference<Row> ref:new ArrayList<>(rows.values())){
             Row row=ref.get();
             if(row!=null&&row.host.isAttachedToWindow()){
@@ -32,7 +35,8 @@ final class PlainMobile {
         }
     }
     void model(View type,String label){
-        models.put(type,label);
+        if(!label.equals(models.put(type,label)))DisplayHistory.network.add("单排模型@"+
+            Integer.toHexString(System.identityHashCode(type))+" → "+(label.isEmpty()?"无":label));
         ModuleLog.event("单排模型",label);
         type.invalidate();
     }
@@ -50,11 +54,13 @@ final class PlainMobile {
         return ref==null?null:ref.get();
     }
     Row attach(ViewGroup host){
+        if(PLAIN.paused())return null;
         Row row=row(host);
         if(row!=null||unsupported.contains(host))return row;
         View group=find(host,"mobile_group");
         if(!(group instanceof ViewGroup g)||g.getParent()!=host||!(find(g,"mobile_signal") instanceof ImageView)){
             unsupported.add(host);
+            DisplayHistory.labels.add("单排布局缺少 mobile_group 或 mobile_signal");
             ModuleLog.event("单排布局","缺少 mobile_group 或 mobile_signal");
             return null;
         }
@@ -89,6 +95,7 @@ final class PlainMobile {
         }
     }
     final class Row implements View.OnAttachStateChangeListener,ViewTreeObserver.OnPreDrawListener {
+        final DisplayHistory.Track pre,drawTrace;
         final ViewGroup host,group;
         final TextView text;
         final Mask type,icon,alone,roaming,roamingLarge;
@@ -98,9 +105,12 @@ final class PlainMobile {
         String label="";
         int reserved;
         private int base;
+        private final Protection.Layout changes=new Protection.Layout();
         boolean drawn;
         private int color;
         Row(ViewGroup host,ViewGroup group){
+            pre=new DisplayHistory.Track("单排预绘制",host);
+            drawTrace=new DisplayHistory.Track("单排绘制",host);
             this.host=host;this.group=group;
             text=find(group,"mobile_type_text") instanceof TextView t?t:null;
             type=new Mask(text);
@@ -123,6 +133,7 @@ final class PlainMobile {
                 &&host.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR;
         }
         @Override public void onViewAttachedToWindow(View v){
+            if(PLAIN.paused())return;
             host.getViewTreeObserver().addOnPreDrawListener(this);
             mask(false);
             host.postInvalidateOnAnimation();
@@ -131,6 +142,8 @@ final class PlainMobile {
             ViewTreeObserver tree=host.getViewTreeObserver();
             if(tree.isAlive())tree.removeOnPreDrawListener(this);
             compact=drawn=false;
+            pre.record(PLAIN.paused()?"保护暂停":"宿主移除",label,0,0,0);
+            drawTrace.record("停止绘制",label,0,0,0);
             type.apply(false);icon.apply(false);alone.apply(false);roaming.apply(false);roamingLarge.apply(false);
             for(Mask m:activity)m.apply(false);
             reserve(0);
@@ -139,9 +152,6 @@ final class PlainMobile {
             type.apply(hide||replacing);icon.apply(hide||replacing);alone.apply(hide||replacing);
             roaming.apply(hide);roamingLarge.apply(hide);
             for(Mask m:activity)m.apply(arrows);
-        }
-        private String current(){
-            return large&&canReserve()?network():"";
         }
         private ImageView activeImage(){
             if(icon.present()&&icon.view.isShown()&&((ImageView)icon.view).getDrawable()!=null)return (ImageView)icon.view;
@@ -167,38 +177,63 @@ final class PlainMobile {
             if(reserved==0||end!=base+reserved)base=end;
             reserved=width;
             if(end!=base+width){
+                changes.changed(PLAIN);
                 lp.setMarginEnd(base+width);
                 group.setLayoutParams(lp);
             }
         }
         void update(){
             try{
-                String next=current();
+                if(PLAIN.paused()){
+                    onViewDetachedFromWindow(host);
+                    return;
+                }
+                String reason=disabled;
+                if(reason==null&&!canReserve())reason="布局或接口不匹配";
+                String next=reason==null?network():"";
                 int tint=next.isEmpty()?0:tint();
                 int width=next.isEmpty()||compact?0:tuning.labelWidth(next,density());
                 reserve(width);
-                boolean ready=width>0&&host.getWidth()-group.getRight()>=width&&group.getWidth()>0;
+                int room=host.getWidth()-group.getRight();
+                boolean ready=width>0&&room>=width&&group.getWidth()>0;
                 mask(ready);
+                if(reason==null)reason=!group.isShown()?"内容隐藏":next.isEmpty()?
+                    (!type.present()&&activeImage()==null?"原制式不可见":"制式为空或不支持"):
+                    compact?"流体云收窄":group.getWidth()==0?"信号宽度为零":!ready?"宽度不足":
+                    group.getAlpha()==0||host.getAlpha()==0?"就绪但透明":"就绪";
+                if(pre.record(reason,next,room,width,reserved))drawTrace.reset();
                 if(ready!=drawn||!next.equals(label)||color!=tint){
                     label=next;color=tint;drawn=ready;
-                    ModuleLog.event("单排绘制","制式="+next+" 绘制="+ready+" 占位="+width+" 收窄="+compact);
+                    ModuleLog.event("单排绘制","制式="+next+" 预绘制条件="+ready+" 占位="+width+" 收窄="+compact);
                     host.invalidate();
                 }
-            }catch(Throwable ignored){ModuleLog.error("单排布局",ignored);mask(false);drawn=false;}
+            }catch(Throwable ignored){
+                PLAIN.error("单排布局",ignored);
+                drawn=false;
+                try{
+                    if(PLAIN.paused())onViewDetachedFromWindow(host);
+                    else {mask(false);reserve(0);}
+                }catch(RuntimeException e){ModuleLog.error("恢复单排布局",e);}
+            }
         }
         float density(){return host.getResources().getDisplayMetrics().density;}
         @Override public boolean onPreDraw(){update();return true;}
         void draw(Canvas canvas){
-            if(!group.isShown()||group.getWidth()==0||group.getAlpha()==0)return;
+            int room=host.getWidth()-group.getRight();
+            String reason=PLAIN.paused()?"保护暂停":!group.isShown()?"内容隐藏":
+                group.getWidth()==0?"信号宽度为零":group.getAlpha()==0?"信号透明":null;
+            if(reason!=null){drawTrace.record(reason,label,room,reserved,reserved);return;}
             typeSeen|=type.present()||icon.present()||alone.present();
             roamSeen|=roaming.present()||roamingLarge.present();
             for(Mask m:activity)arrowSeen|=m.present()&&m.view.isShown()&&((ImageView)m.view).getDrawable()!=null;
-            if(!drawn||reserved==0||compact||host.getWidth()-group.getRight()<reserved)return;
+            reason=compact?"流体云收窄":room<reserved?"宽度不足":!drawn?"预绘制未就绪":reserved==0?"未预留":null;
+            if(reason!=null){drawTrace.record(reason,label,room,reserved,reserved);return;}
             if(painter==null)painter=new KeyMark.Generation();
             int inset=tuning.labelInset(density());
-            painter.drawFitted(canvas,label,group.getRight()+inset,reserved-inset,host.getHeight()*.5f,density(),color,tuning.labelScale(),
+            boolean submitted=painter.drawFitted(canvas,label,group.getRight()+inset,reserved-inset,host.getHeight()*.5f,density(),color,tuning.labelScale(),
                 fonts.face(host,Protocol.AppleFont.RAT,ratWeight));
-            largeSeen=true;
+            drawTrace.drawn(submitted,canvas,host,group.getRight()+inset,reserved-inset,color,label,room,reserved,reserved);
+            largeSeen|=submitted;
         }
     }
     int features(int stacked){
@@ -216,6 +251,14 @@ final class PlainMobile {
         return active?(stacked&~(Match.TEXT|Match.LARGE|Match.ARROWS))|supported:stacked;
     }
     String paintReport(){return painter==null?"未绘制":painter.report();}
+    void appendLatest(StringBuilder out,java.text.SimpleDateFormat format){
+        for(WeakReference<Row> ref:rows.values()){
+            Row row=ref.get();
+            if(row==null||!row.host.isAttachedToWindow())continue;
+            row.pre.appendLatest(out,format);
+            row.drawTrace.appendLatest(out,format);
+        }
+    }
     String report(){
         int active=0,hiddenType=0,hiddenR=0,hiddenArrow=0;
         for(WeakReference<Row> ref:rows.values()){

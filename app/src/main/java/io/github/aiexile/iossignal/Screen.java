@@ -43,10 +43,27 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
     };
     private final Runnable timeout=()->failed("系统界面未响应，请检查作用域和 LSPosed 安全模式，避免连续重启");
     private static volatile boolean rootBusy;
+    private static volatile int systemPid;
+    static String protection="";
+    void readProtection(Intent intent){
+        if(!intent.hasExtra(Protection.NOTICE))return;
+        String message=intent.getStringExtra(Protection.NOTICE);
+        if(message==null||message.length()>2048)return;
+        systemPid=intent.getIntExtra(Protection.PID,0);
+        if(message.equals(protection))return;
+        protection=message;
+        refreshPage();
+    }
     private void rootRestart(){
         if(rootBusy){toast("正在重启系统界面");return;}
         rootBusy=true;
         new Thread(()->{
+            try{
+                XposedService s=service;
+                if(s!=null&&systemPid>0)s.getRemotePreferences(Protocol.CHANNEL).edit()
+                    .putInt(Protection.RESTART_PID,systemPid)
+                    .putLong(Protection.RESTART,SystemClock.elapsedRealtime()).commit();
+            }catch(Exception e){ModuleLog.error("标记主动重启",e);}
             // Fixed command, no intent extras, user input or package arguments.
             String result="没有 Root 权限，请在 Root 管理器中授权后重试";
             try{
@@ -72,6 +89,9 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
                 if(pending.isEmpty()||!pending.equals(i.getStringExtra("probe")))return;
                 String summary=i.getStringExtra("summary");
                 if(summary==null||summary.length()>Protocol.SUMMARY_LIMIT)return;
+                String display=i.getStringExtra("displayDetails");
+                if(display!=null&&!display.isEmpty()&&display.length()<=Protocol.DISPLAY_LIMIT)
+                    summary+="\n\n"+display;
                 String clock=i.getStringExtra("clockDetails");
                 if(clock!=null&&!clock.isEmpty()&&clock.length()<=Protocol.CLOCK_LIMIT)
                     summary+="\n\n"+clock;
@@ -81,13 +101,15 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
                 else if(mode==MANUAL)summary+="\n\n未收到全模块诊断，请确认系统界面已加载新版模块。";
                 pending="";main.removeCallbacks(timeout);
                 boolean version=BuildConfig.VERSION_NAME.equals(i.getStringExtra("version"));
-                matched=version?i.getIntExtra("features",0)&Match.ALL:-1;
+                if(version)readProtection(i);
+                matched=version&&!Protection.BOOT.equals(protection)?i.getIntExtra("features",0)&Match.ALL:-1;
                 runningStyle=i.getBooleanExtra("style",false);
                 textReached=version&&i.getBooleanExtra("textReached",false);
                 styleStatus=version?i.getStringExtra("styleStatus"):"";
                 boolean ok=matched==Match.ALL&&i.getBooleanExtra("ok",false);
                 String result=version?Match.status(matched):"系统界面仍在运行旧版本";
                 if(version&&!i.getBooleanExtra("styleOk",false))result+=" · "+styleStatus;
+                if(version&&!protection.isEmpty())result="运行保护 · "+protection;
                 finishProbe(ok,result,summary);
             }catch(Throwable error){ModuleLog.error("接收诊断",error);failed("无法读取模块响应");}
         }

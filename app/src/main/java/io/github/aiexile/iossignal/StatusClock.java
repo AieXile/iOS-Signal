@@ -12,12 +12,14 @@ import android.view.View;
 import android.widget.TextView;
 import java.util.WeakHashMap;
 import static io.github.aiexile.iossignal.Tuning.Option.*;
+import static io.github.aiexile.iossignal.Protection.Feature.CLOCK;
 
 /** The status bar Clock's padding and text size are in dp, including on ColorOS. */
 final class StatusClock {
     final ClockDiagnostics diagnostics=new ClockDiagnostics();
     private final WeakHashMap<TextView,Original> clocks=new WeakHashMap<>();
-    private final Tuning tuning;
+    private Tuning tuning;
+    private boolean restored;
     private Method refreshWidth,headerWidth;
     private Class<?> header,status;
     private Field statusEnd,headerEnd;
@@ -35,7 +37,7 @@ final class StatusClock {
         }
     }
     int inset(TextView clock){
-        return canDrawCapsule&&capsuleColor!=0&&supportsBadge(clock)&&clock.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR
+        return !CLOCK.paused()&&canDrawCapsule&&capsuleColor!=0&&supportsBadge(clock)&&clock.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR
             ?Math.round(clock.getTextSize()*.34f):0;
     }
     void installCapsule(XposedInterface module,ClassLoader loader)throws Exception{
@@ -87,7 +89,7 @@ final class StatusClock {
         module.hook(setter).intercept(chain->{
             if(Looper.myLooper()==Looper.getMainLooper()&&stat.isInstance(chain.getThisObject())){
                 Original saved=clocks.get(chain.getThisObject());
-                if(saved!=null&&saved.weight>0&&chain.getArg(0)!=saved.weighted){
+                if(!CLOCK.paused()&&saved!=null&&saved.weight>0&&chain.getArg(0)!=saved.weighted){
                     // Keep the latest ROM callback for when the slider returns to zero.
                     saved.face=(Typeface)chain.getArg(0);
                     return chain.proceed(new Object[]{saved.weighted});
@@ -170,7 +172,8 @@ final class StatusClock {
         module.hook(method).intercept(chain->{
             TextView clock=(TextView)chain.getThisObject();
             if(Looper.myLooper()!=Looper.getMainLooper())return chain.proceed();
-            if(measure&&(tuning.customClock()||hasBadge(clock)||inset(clock)>0))try{apply(clock);}catch(RuntimeException ignored){ModuleLog.error("时钟测量",ignored);}
+            if(CLOCK.paused())return chain.proceed();
+            if(measure&&(tuning.customClock()||hasBadge(clock)||inset(clock)>0))apply(clock);
             if(tuning.get(SIZE)==0)return chain.proceed();
             Resources previous=measuring;
             try{
@@ -225,13 +228,14 @@ final class StatusClock {
     boolean supportsBadge(TextView clock){
         return statusEnd!=null&&statusEnd.getDeclaringClass().isInstance(clock)&&clocks.containsKey(clock);
     }
-    private boolean hasBadge(TextView clock){
+    boolean hasBadge(TextView clock){
         Original saved=clocks.get(clock);
         return saved!=null&&saved.badgeWidth!=0;
     }
     void badgeWidth(TextView clock,int width){
         Original saved=clocks.get(clock);
         if(saved==null||saved.badgeWidth==width)return;
+        saved.badgeChanges.changed(Protection.Feature.BADGE);
         saved.badgeWidth=width;
         apply(clock);
         // The left side can already be measured when the right row changes.
@@ -239,6 +243,7 @@ final class StatusClock {
     }
     int count(){return clocks.size();}
     private static final class Original {
+        final Protection.Layout changes=new Protection.Layout(),badgeChanges=new Protection.Layout();
         float size;
         Typeface face,weighted;
         int weight;
@@ -274,10 +279,14 @@ final class StatusClock {
             return Math.max(minimum,value==0?edges[i]:Math.round(value*d/10f));
         }
     }
+    float clockOffsetY(TextView clock){
+        Original saved=clocks.get(clock);
+        return saved==null?0:Tuning.clockCenterY(clock.getPaddingTop()-saved.edges[1],clock.getPaddingBottom()-saved.edges[3]);
+    }
     private void alignNotifications(TextView clock,Original saved){
         // StatClock measures both horizontal paddings into its width. LinearLayout
         // already places the next child there, including the badge and trailing gap.
-        float dy=Tuning.clockCenterY(clock.getPaddingTop()-saved.edges[1],clock.getPaddingBottom()-saved.edges[3]);
+        float dy=clockOffsetY(clock);
         if(dy==0&&!saved.notifications.translated)return;
         if(notificationAreaId==0){
             Resources r=clock.getResources();
@@ -290,6 +299,24 @@ final class StatusClock {
         if(area!=null)saved.notifications.move(area,0,dy);
     }
     void apply(TextView clock){
+        if(CLOCK.paused())return;
+        try{applyStyle(clock);}
+        catch(RuntimeException|LinkageError e){CLOCK.error("时钟样式调整",e);}
+        if(CLOCK.paused()&&!restored){
+            restored=true;
+            tuning=new Tuning();
+            Protection.Feature.BADGE.pause("依赖的时钟样式已暂停");
+            clock.post(()->{
+                for(TextView time:new java.util.ArrayList<>(clocks.keySet()))if(time!=null)try{
+                    Original saved=clocks.get(time);
+                    if(saved!=null)saved.badgeWidth=0;
+                    applyStyle(time);
+                }
+                catch(RuntimeException|LinkageError e){ModuleLog.error("恢复时钟",e);}
+            });
+        }
+    }
+    private void applyStyle(TextView clock){
         Original saved=clocks.get(clock);
         if(saved==null)return;
         float d=clock.getResources().getDisplayMetrics().density;
@@ -337,6 +364,7 @@ final class StatusClock {
             }
         }
         if(changed||oldSize!=clock.getTextSize()){
+            if(!CLOCK.paused())saved.changes.changed(CLOCK);
             if(colorClock&&width!=null)try{width.invoke(clock);}catch(ReflectiveOperationException ignored){ModuleLog.error("时钟宽度",ignored);}
             clock.requestLayout();
             clock.invalidate();

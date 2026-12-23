@@ -12,6 +12,34 @@ final class ProcessDiagnostics {
     private static volatile String exitInfo="进程退出记录尚未读取";
     static String lastExits(){return exitInfo;}
 
+    static boolean crashLoop(Context context,SharedPreferences channel){
+        try{
+            int manual=channel==null?0:channel.getInt(Protection.RESTART_PID,0);
+            long restart=channel==null?0:channel.getLong(Protection.RESTART,0);
+            Protection.Exits exits=new Protection.Exits(System.currentTimeMillis(),
+                android.os.SystemClock.elapsedRealtime(),manual,restart);
+            // Never wait indefinitely for the activity manager during boot.
+            var read=new java.util.concurrent.FutureTask<Boolean>(()->{
+                ActivityManager am=context.getSystemService(ActivityManager.class);
+                for(ApplicationExitInfo info:am.getHistoricalProcessExitReasons(Protocol.SYSTEM,0,12)){
+                    if(!Protocol.SYSTEM.equals(info.getProcessName()))continue;
+                    boolean fault=switch(info.getReason()){
+                        case ApplicationExitInfo.REASON_CRASH,ApplicationExitInfo.REASON_CRASH_NATIVE,
+                             ApplicationExitInfo.REASON_ANR -> true;
+                        default -> false;
+                    };
+                    if(exits.add(info.getPid(),info.getTimestamp(),fault))return true;
+                }
+                return false;
+            });
+            new Thread(read,"StatusExitCheck").start();
+            return read.get(100,java.util.concurrent.TimeUnit.MILLISECONDS);
+        }catch(InterruptedException e){
+            Thread.currentThread().interrupt();
+        }catch(Exception e){ModuleLog.error("启动保护检查",e);}
+        return false;
+    }
+
     // Only the settings application owns its handler. Do not replace SystemUI crash handling.
     static void app(SharedPreferences local){
         if(!Protocol.APP.equals(Application.getProcessName()))return;

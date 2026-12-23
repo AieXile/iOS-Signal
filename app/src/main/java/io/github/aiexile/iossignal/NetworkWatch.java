@@ -17,6 +17,12 @@ final class NetworkWatch {
     private PowerManager power;
     private Context context;
     private int sampledNetwork=-1;
+    private record Sample(String description,long elapsed){}
+    private volatile Sample latest;
+    String lastSample(){
+        Sample value=latest;
+        return value==null?"尚未复查":value.description+"（"+(SystemClock.elapsedRealtime()-value.elapsed)+" ms 前）";
+    }
     private volatile java.util.concurrent.Callable<Boolean> security;
     private Boolean secured;
     volatile boolean usingController;
@@ -43,7 +49,7 @@ final class NetworkWatch {
             signal();
         }
     }
-    private final Runnable checkSecurity=()->{readSecurity();publish();};
+    private final Runnable checkSecurity=()->{readSecurity();publish("VPN回调");};
     private void readSecurity(){
         try{
             java.util.concurrent.Callable<Boolean> state=security;
@@ -132,13 +138,14 @@ final class NetworkWatch {
             +" 副卡="+radio.getInt("level1",-1)+" 制式="+radio.getString("network","未知")
             +" 漫游="+(radio.containsKey("roaming")?radio.getBoolean("roaming"):"未知"));
     }
-    private void publish(){
+    private void publish(String source){
         int bits=0;
         for(int v:matches.values())bits|=v;
         // SystemUI knows which user profiles have a VPN. A lingering network
         // handle during teardown cannot override an explicit controller result.
         if(secured!=null)bits=secured?(bits|VPN):(bits&~VPN);
         if(last==bits)return;
+        DisplayHistory.network.add(source+" Wi-Fi="+((bits&WIFI)!=0)+" 移动数据="+((bits&CELL)!=0)+" VPN="+((bits&VPN)!=0));
         last=bits;
         int result=bits;
         main.post(()->listener.changed((result&WIFI)!=0,(result&CELL)!=0,(result&VPN)!=0));
@@ -148,20 +155,46 @@ final class NetworkWatch {
         @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities c){
             int value=flags(c);
             Integer old=matches.put(n,value);
-            if(old==null||old!=value){publish();signal();}
+            if(old==null||old!=value){
+                if(value==WIFI)DisplayHistory.network.add("Wi-Fi回调 互联网能力="+c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    +" 已验证="+c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED));
+                publish("能力回调");signal();
+            }
         }
-        @Override public void onLost(Network n){matches.remove(n);publish();signal();}
+        @Override public void onLost(Network n){matches.remove(n);publish("网络丢失");signal();}
     };
     @SuppressWarnings("deprecation")
     private void sample(){
         // Never make synchronous network queries from a NetworkCallback.
         try{
             Map<Network,Integer> now=new HashMap<>();
+            Network active=null;
+            String route="未知";
+            try{
+                active=cm.getActiveNetwork();
+                if(active==null)route="无";
+            }catch(RuntimeException ignored){/* Missing route information must not affect the display decision. */}
+            int wifiState=0;
             for(Network n:cm.getAllNetworks()){
                 NetworkCapabilities c=cm.getNetworkCapabilities(n);
-                if(c!=null)now.put(n,flags(c));
+                if(c==null)continue;
+                if(n.equals(active))route=c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)?"VPN":
+                    c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)?"Wi-Fi":
+                    c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)?"移动数据":"其他";
+                int value=flags(c);
+                now.put(n,value);
+                if(value==WIFI){
+                    wifiState|=1;
+                    if(c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))wifiState|=2;
+                    if(c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))wifiState|=4;
+                }
             }
-            matches.clear();matches.putAll(now);readSecurity();publish();
+            String description="默认网络="+route+" 检测到Wi-Fi="+(wifiState!=0)+
+                (wifiState==0?"":" Wi-Fi互联网能力="+((wifiState&2)!=0)+" 已验证="+((wifiState&4)!=0));
+            Sample previous=latest;
+            latest=new Sample(description,SystemClock.elapsedRealtime());
+            if(previous==null||!description.equals(previous.description))DisplayHistory.network.add("复查 "+description);
+            matches.clear();matches.putAll(now);readSecurity();publish("网络复查");
             if(sampledNetwork!=last){
                 sampledNetwork=last;
                 Bundle radio=new Bundle();

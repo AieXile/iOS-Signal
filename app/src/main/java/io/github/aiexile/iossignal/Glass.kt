@@ -3,6 +3,8 @@ package io.github.aiexile.iossignal
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,8 +28,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.drawPlainBackdrop
@@ -98,12 +102,14 @@ internal val glassCardRadius = 26.dp
 
 @Composable
 internal fun GlassCard(modifier: Modifier = Modifier, opacity: Float = .64f,
+                       exportedBackdrop: LayerBackdrop? = null,
                        content: @Composable ColumnScope.() -> Unit) {
     val shadow = colors.shadow
     val tint = colors.tint.copy(opacity)
     val shape = RoundedCornerShape(glassCardRadius)
     Column(modifier.fillMaxWidth().drawBackdrop(
         backdrop = LocalGlassBackground.current, shape = { shape },
+        exportedBackdrop = exportedBackdrop,
         effects = {
             vibrancy()
             blur(14.dp.toPx())
@@ -208,14 +214,69 @@ half4 main(float2 p) {
 """
 
 @Composable
-internal fun Screen.GlassPage(title: String, state: LazyListState, tabs: (@Composable (Backdrop) -> Unit)? = null,
+private fun Screen.GlassWallpaper(wallpaper: LayerBackdrop) {
+    val palette = appearance.palette
+    Canvas(Modifier.fillMaxSize().layerBackdrop(wallpaper)) {
+        drawRect(palette.background)
+        fun glow(x: Float, y: Float, radius: Float, light: Long, dark: Long) {
+            val c = Color(if (night) dark else light)
+            drawRect(Brush.radialGradient(listOf(c, c.copy(0f)),
+                Offset(size.width*x, size.height*y), size.minDimension * radius))
+        }
+        if (palette.monochrome) {
+            glow(.08f,.02f,.92f,0xFFFFFFFF,0xFF404040)
+            glow(1f,.21f,.82f,0xFFB9B9B9,0xFF1D1D1D)
+            glow(-.06f,.61f,.72f,0xFFC9C9C9,0xFF383838)
+            glow(.94f,1f,.88f,0xFFFFFFFF,0xFF262626)
+        } else {
+            glow(.08f,.02f,.92f,0xFF9DDDFE,0xFF124977)
+            glow(1f,.21f,.82f,0xFFC3B6FF,0xFF453879)
+            glow(-.06f,.61f,.72f,0xFFB4EFE9,0xFF124552)
+            glow(.94f,1f,.88f,0xFFB9D5FF,0xFF1C3665)
+        }
+    }
+}
+
+@Composable
+internal fun TabPages(pager: PagerState, modifier: Modifier, enabled: Boolean, content: @Composable (Int) -> Unit) {
+    HorizontalPager(state = pager, modifier = modifier, beyondViewportPageCount = 1,
+        userScrollEnabled = enabled) { index ->
+        content(index)
+    }
+}
+
+@Composable
+internal fun Screen.GlassTabs(pager: PagerState, covered: Boolean, tabs: @Composable (Backdrop) -> Unit,
+                              content: @Composable (Int, LayerBackdrop) -> Unit) {
+    val wallpaper = rememberLayerBackdrop()
+    val pages = rememberLayerBackdrop()
+    val bottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
+    CompositionLocalProvider(LocalPalette provides appearance.palette, LocalGlassBackground provides wallpaper) {
+        Box(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
+            // A single stationary gradient keeps the glass continuous between adjacent pages.
+            Box(Modifier.fillMaxSize().layerBackdrop(pages)) {
+                GlassWallpaper(wallpaper)
+                TabPages(pager, Modifier.fillMaxSize(), !covered && !dialogs.busy()) { index ->
+                    content(index, wallpaper)
+                }
+            }
+            Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .padding(start = 16.dp, end = 16.dp, bottom = bottom + 12.dp).widthIn(max = 248.dp)) { tabs(pages) }
+            if (!covered) dialogs.Render(wallpaper)
+        }
+    }
+}
+
+@Composable
+internal fun Screen.GlassPage(title: String, state: LazyListState, tabWallpaper: LayerBackdrop? = null,
                               pinned: (@Composable (Float) -> Unit)? = null,
                               onBack: (() -> Unit)? = null,
+                              covered: Boolean = false,
                               content: LazyListScope.() -> Unit) {
-    if (onBack != null) BackHandler(onBack = onBack)
     val palette = appearance.palette
-    val wallpaper = rememberLayerBackdrop()
-    val page = rememberLayerBackdrop()
+    val wallpaper = tabWallpaper ?: rememberLayerBackdrop()
+    val list = rememberLayerBackdrop()
+    val page = if (tabWallpaper == null) list else rememberCombinedBackdrop(wallpaper, list)
     val top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
     val threshold = with(LocalDensity.current) { 44.dp.toPx() }
@@ -223,31 +284,13 @@ internal fun Screen.GlassPage(title: String, state: LazyListState, tabs: (@Compo
         if (state.firstVisibleItemIndex > 0) 1f else (state.firstVisibleItemScrollOffset / threshold).coerceIn(0f,1f)
     }
     CompositionLocalProvider(LocalPalette provides palette, LocalGlassBackground provides wallpaper) {
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
             Box(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxSize().layerBackdrop(page)) {
-                    Canvas(Modifier.fillMaxSize().layerBackdrop(wallpaper)) {
-                        drawRect(palette.background)
-                        fun glow(x: Float, y: Float, radius: Float, light: Long, dark: Long) {
-                            val c = Color(if (night) dark else light)
-                            drawRect(Brush.radialGradient(listOf(c, c.copy(0f)),
-                                Offset(size.width*x, size.height*y), size.minDimension * radius))
-                        }
-                        if (palette.monochrome) {
-                            glow(.08f,.02f,.92f,0xFFFFFFFF,0xFF404040)
-                            glow(1f,.21f,.82f,0xFFB9B9B9,0xFF1D1D1D)
-                            glow(-.06f,.61f,.72f,0xFFC9C9C9,0xFF383838)
-                            glow(.94f,1f,.88f,0xFFFFFFFF,0xFF262626)
-                        } else {
-                            glow(.08f,.02f,.92f,0xFF9DDDFE,0xFF124977)
-                            glow(1f,.21f,.82f,0xFFC3B6FF,0xFF453879)
-                            glow(-.06f,.61f,.72f,0xFFB4EFE9,0xFF124552)
-                            glow(.94f,1f,.88f,0xFFB9D5FF,0xFF1C3665)
-                        }
-                    }
+                Box(Modifier.fillMaxSize().layerBackdrop(list)) {
+                    if (tabWallpaper == null) GlassWallpaper(wallpaper)
                     LazyColumn(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                         .widthIn(max = 640.dp).fillMaxSize(), state,
-                        contentPadding = PaddingValues(16.dp, top + 77.dp, 16.dp, bottom + if (tabs == null) 24.dp else 88.dp),
+                        contentPadding = PaddingValues(16.dp, top + 77.dp, 16.dp, bottom + if (tabWallpaper == null) 24.dp else 88.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
                 }
                 Box(Modifier.fillMaxWidth().height(top + if (pinned == null) 86.dp else 160.dp).graphicsLayer { alpha = progress() }
@@ -261,7 +304,7 @@ internal fun Screen.GlassPage(title: String, state: LazyListState, tabs: (@Compo
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                     .widthIn(max = 640.dp).fillMaxWidth().height(68.dp).padding(horizontal = 21.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    if (tabs == null) {
+                    if (tabWallpaper == null) {
                         TopButton(Art.Back, "返回", page, onBack ?: { finish() })
                         Spacer(Modifier.width(12.dp))
                     }
@@ -270,7 +313,7 @@ internal fun Screen.GlassPage(title: String, state: LazyListState, tabs: (@Compo
                         scaleX = 1f - .22f * progress()
                         scaleY = scaleX
                     }.semantics { heading() })
-                    if (tabs != null) TopButton(Art.Reload, "重启系统界面", page) { restart() }
+                    if (tabWallpaper != null) TopButton(Art.Reload, "重启系统界面", page) { restart() }
                 }
                 if (pinned != null) {
                     Box(Modifier.align(Alignment.TopCenter)
@@ -279,10 +322,8 @@ internal fun Screen.GlassPage(title: String, state: LazyListState, tabs: (@Compo
                         CompositionLocalProvider(LocalGlassBackground provides page) { pinned(progress()) }
                     }
                 }
-                if (tabs != null) Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                    .padding(start = 16.dp, end = 16.dp, bottom = bottom + 12.dp).widthIn(max = 248.dp)) { tabs(page) }
             }
-            dialogs.Render(wallpaper)
+            if (tabWallpaper == null && !covered) dialogs.Render(wallpaper)
         }
     }
 }

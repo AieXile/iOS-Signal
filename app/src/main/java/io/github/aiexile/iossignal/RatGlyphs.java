@@ -5,7 +5,7 @@ import android.graphics.*;
 // Measure the actual outlines at the selected weight, including the + and A suffixes.
 final class RatGlyphs {
     static final float EM=2048f;
-    record Glyph(Path path,float width,float height){}
+    record Glyph(Path path,float left,float bottom,float width,float height){}
     final Typeface face;
     final Glyph four,five,g,a,plus;
 
@@ -17,15 +17,19 @@ final class RatGlyphs {
         four=glyph(paint,"4");
         five=glyph(paint,"5");
         g=glyph(paint,"G");
-        a=glyph(paint,"A");
         plus=glyph(paint,"+");
+        // The A is drawn at 70% cap height. Compensate its thinner strokes on
+        // the bundled font's weight axis before caching the smaller outline.
+        int aWeight=Math.min(1000,Math.round(face.getWeight()*1.38f));
+        paint.setFontVariationSettings("'wght' "+aWeight);
+        a=glyph(paint,"A");
     }
-    private static Glyph glyph(Paint paint,String text){
+    static Glyph glyph(Paint paint,String text){
         Path path=new Path();
-        paint.getTextPath(text,0,1,0,0,path);
+        paint.getTextPath(text,0,text.length(),0,0,path);
         RectF bounds=new RectF();
         path.computeBounds(bounds,true);
         path.offset(-bounds.left,-bounds.top);
-        return new Glyph(path,bounds.width(),bounds.height());
+        return new Glyph(path,bounds.left,bounds.bottom,bounds.width(),bounds.height());
     }
 }

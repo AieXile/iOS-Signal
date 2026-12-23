@@ -29,8 +29,8 @@ private val groups = listOf(
 
 @Composable
 internal fun Entry(title: String, value: String, icon: Art? = null, color: Color = colors.accent,
-                   enabled: Boolean = true, click: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(interactionSource = null, indication = null, enabled = enabled, onClick = click)
+                   enabled: Boolean = true, modifier: Modifier = Modifier, click: () -> Unit) {
+    Row(modifier.fillMaxWidth().clickable(interactionSource = null, indication = null, enabled = enabled, onClick = click)
         .alpha(if (enabled) 1f else .55f).padding(17.dp,15.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (icon != null) Box(Modifier.size(35.dp).background(if (colors.monochrome) colors.secondary else color,

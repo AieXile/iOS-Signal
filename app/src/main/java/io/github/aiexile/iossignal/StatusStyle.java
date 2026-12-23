@@ -48,7 +48,7 @@ final class StatusStyle {
         }
     }
 
-    private void prepare(Context context){
+    void prepare(Context context){
         try{
             if(active||!Protocol.SYSTEM.equals(context.getPackageName()))return;
             Resources host=context.getResources();
@@ -152,7 +152,9 @@ final class StatusStyle {
     private Object replacement(Resources host,int id,String method,int density){
         Entry e=entries.get(id);
         // RemoteViews from other apps can reuse exactly the same numeric IDs.
-        if(e==null||host==icons||!e.name().equals(host.getResourceName(id)))return null;
+        if(e==null||host==icons)return null;
+        try{if(!e.name().equals(host.getResourceName(id)))return null;}
+        catch(Resources.NotFoundException foreignResources){return null;}
         int local=e.local();
         Object value=switch(method){
             case "getDrawable","getDrawableForDensity" -> icons.getDrawableForDensity(local,density,null);
@@ -172,30 +174,30 @@ final class StatusStyle {
 
     private void route(String method,Class<?>... params)throws Exception{
         module.hook(Resources.class.getMethod(method,params)).intercept(chain->{
-            if(active)try{
+            if(active&&!Protection.Feature.STYLE.paused())try{
                 int density=method.equals("getDrawableForDensity")?(int)chain.getArg(1):0;
                 Object value=replacement((Resources)chain.getThisObject(),(int)chain.getArg(0),method,density);
                 if(value!=null)return value;
-            }catch(Throwable failure){ModuleLog.error("资源替换",failure);error=Match.reason(failure);}
+            }catch(Throwable failure){Protection.Feature.STYLE.error("资源替换",failure);error=Match.reason(failure);}
             return chain.proceed();
         });
     }
 
     private void attribute(String method,Class<?>... params)throws Exception{
         module.hook(TypedArray.class.getMethod(method,params)).intercept(chain->{
-            if(active)try{
+            if(active&&!Protection.Feature.STYLE.paused())try{
                 TypedArray a=(TypedArray)chain.getThisObject();
                 int id=a.getResourceId((int)chain.getArg(0),0);
                 if(id!=0){
                     Object value=replacement(a.getResources(),id,method,0);
                     if(value!=null)return value;
                 }
-            }catch(Throwable failure){ModuleLog.error("布局资源替换",failure);error=Match.reason(failure);}
+            }catch(Throwable failure){Protection.Feature.STYLE.error("布局资源替换",failure);error=Match.reason(failure);}
             return chain.proceed();
         });
     }
 
-    boolean complete(){return active&&entries.size()==total&&error.isEmpty();}
+    boolean complete(){return active&&!Protection.Feature.STYLE.paused()&&entries.size()==total&&error.isEmpty();}
     String summary(){
         if(!active)return error.isEmpty()?"等待系统界面初始化":"内置图标未加载 · "+error;
         return "图标资源匹配 "+entries.size()+"/"+total+(error.isEmpty()?"":" · 部分读取失败");

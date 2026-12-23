@@ -138,6 +138,7 @@ final class ClockDiagnostics {
             .append(',').append(v.getPaddingRight()).append(',').append(v.getPaddingBottom())
             .append(" 图标占宽=").append(badge).append(drawShift(v)).append(" 上次onDraw距今=")
             .append(draw==0?"未观察到":(SystemClock.elapsedRealtime()-draw)+"ms");
+        if(badge>0)out.append(ClockIcons.badgeDetails(v));
         View p=v;
         for(int depth=0;depth<6&&p.getParent() instanceof View parent;depth++){
             out.append("\n  ↑ ").append(parent.getClass().getSimpleName()).append(' ').append(geometry(parent));

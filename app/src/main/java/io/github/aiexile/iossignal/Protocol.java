@@ -12,7 +12,7 @@ final class Protocol {
     static int handleBottom(int tenths){return Math.max(BOTTOM_MIN,Math.min(BOTTOM_MAX,tenths));}
     static final int WEIGHT_MIN=100, WEIGHT_MAX=900, REGULAR=400;
     static final int SUMMARY_LIMIT=12500, CLOCK_LIMIT=24000;
-    static final int MODULE_LIMIT=96000;
+    static final int MODULE_LIMIT=96000, DISPLAY_LIMIT=26000;
     static String bounded(String text,int limit){
         if(text.length()<=limit)return text;
         String marker="\n（已截断）";
@@ -95,6 +95,13 @@ final class Protocol {
         static boolean locationVisible(Boolean model,Boolean request){
             return model!=null?model:Boolean.TRUE.equals(request);
         }
+        // Only a rendered clock badge takes the place of a native start-side icon.
+        static boolean replaceLeftLocation(int mask,boolean clockShown,boolean hasBadge){
+            return (mask&LOCATION.bit)!=0&&clockShown&&hasBadge;
+        }
+        static boolean onClockSide(int iconCenter,int barLeft,int barWidth){
+            return barWidth>0&&iconCenter>=barLeft&&iconCenter<barLeft+barWidth/2;
+        }
         // Both names can represent the same ringer indication. Remember only
         // additions owned by this call, including when layout nests updateStates.
         static String alias(String slot){
@@ -119,23 +126,10 @@ final class Protocol {
             return best==0?Symbol.NONE:ORDER[Integer.numberOfTrailingZeros(best)].glyph;
         }
     }
-    // ColorOS uses 0 for the status bar and 1 for the expanded shade.
-    // Keep the mirror empty on the way out, even after reversing a swipe.
-    static final class BadgeReturn {
-        private float previous;
-        private int alpha;
-        int alpha(){return alpha;}
-        boolean update(float fraction){
-            if(!Float.isFinite(fraction))fraction=1f;
-            fraction=Math.max(0f,Math.min(1f,fraction));
-            if(fraction==previous)return false;
-            int old=alpha;
-            float t=fraction<previous?Math.max(0f,Math.min(1f,(.45f-fraction)/.30f)):0f;
-            alpha=Math.round(255f*t*t*(3f-2f*t));
-            previous=fraction;
-            // Even at full opacity, the inverse scale still changes each frame.
-            return old!=0||alpha!=0;
-        }
+    // The clock parent already applies its opacity to the badge.
+    static int badgeAlpha(float notifications,float clock){
+        if(!(clock>0&&notifications>0))return 0;
+        return Math.round(255f*Math.min(1f,notifications/clock));
     }
     static int notificationPercent(int value){
         return value>=NOTIFICATION_MIN&&value<=NOTIFICATION_MAX?value:NOTIFICATION_DEFAULT;

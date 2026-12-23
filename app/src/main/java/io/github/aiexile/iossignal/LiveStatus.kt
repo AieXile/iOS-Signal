@@ -36,6 +36,7 @@ internal class LiveStatus(private val panel: Panel) {
     private val response = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (token.isEmpty() || !runCatching { intent.getStringExtra(SESSION) == token }.getOrDefault(false)) return
+            runCatching { panel.readProtection(intent) }.onFailure { ModuleLog.error("读取保护状态",it) }
             remote = intent.extras
             received = SystemClock.elapsedRealtime()
             publish()

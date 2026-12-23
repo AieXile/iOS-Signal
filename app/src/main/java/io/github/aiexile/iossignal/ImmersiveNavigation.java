@@ -13,6 +13,7 @@ import java.lang.reflect.Modifier;
 import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
+import static io.github.aiexile.iossignal.Protection.Feature.NAV;
 
 /** ColorOS builds the navigation window and the insets reported to apps separately. */
 final class ImmersiveNavigation {
@@ -48,16 +49,16 @@ final class ImmersiveNavigation {
 
         module.hook(layout).intercept(chain->{
             Object result=chain.proceed();
-            if(ready&&result instanceof LayoutParams params)try{
+            if(ready&&!NAV.paused()&&result instanceof LayoutParams params)try{
                 insetStatus=adjustInsets(mode.getInt(chain.getThisObject()),params);
-            }catch(Exception e){insetStatus="占位调整失败";ModuleLog.error("导航栏占位",e);}
+            }catch(Exception e){insetStatus="占位调整失败";NAV.error("导航栏占位",e);}
             return result;
         });
         module.hook(attach).intercept(chain->{
             Object result=chain.proceed();
-            if(ready)try{
+            if(ready&&!NAV.paused())try{
                 adjustHandle((View)chain.getThisObject());
-            }catch(Exception e){handleStatus="尺寸调整失败";ModuleLog.error("手势横条",e);}
+            }catch(Exception e){handleStatus="尺寸调整失败";NAV.error("手势横条",e);}
             return result;
         });
         ready=true;
@@ -81,6 +82,7 @@ final class ImmersiveNavigation {
     }
 
     void resize(int length,int gap){
+        if(NAV.paused())return;
         length=Protocol.handleLength(length);
         gap=Protocol.handleBottom(gap);
         if(lengthDp==length&&bottomTenths==gap)return;
@@ -88,7 +90,7 @@ final class ImmersiveNavigation {
         bottomTenths=gap;
         for(View view:handles)if(view.isAttachedToWindow())try{
             applyDimensions(view);
-        }catch(Exception e){handleStatus="尺寸调整失败";ModuleLog.error("手势横条",e);}
+        }catch(Exception e){handleStatus="尺寸调整失败";NAV.error("手势横条",e);}
     }
 
     private void adjustHandle(View view)throws IllegalAccessException{

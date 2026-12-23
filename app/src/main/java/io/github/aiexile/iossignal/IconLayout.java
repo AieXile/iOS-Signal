@@ -9,6 +9,7 @@ import java.util.*;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import static io.github.aiexile.iossignal.Tuning.Option.*;
+import static io.github.aiexile.iossignal.Protection.Feature.ICONS;
 
 /** Add layout deltas after ColorOS positions its slots. Leave native X animations intact. */
 final class IconLayout {
@@ -21,7 +22,7 @@ final class IconLayout {
     IconLayout(Tuning tuning,Predicate<ViewGroup> label,BooleanSupplier trimSignal){
         this.tuning=tuning;this.label=label;this.trimSignal=trimSignal;
     }
-    boolean enabled(){return trimSignal.getAsBoolean()||tuning.customIcons();}
+    boolean enabled(){return !ICONS.paused()&&(trimSignal.getAsBoolean()||tuning.customIcons());}
     void resolve(ClassLoader cl)throws Exception{
         Class<?> icon=Class.forName(Protocol.SYSTEM+".statusbar.StatusIconDisplayable",false,cl);
         visible=icon.getMethod("getVisibleState");
@@ -35,6 +36,7 @@ final class IconLayout {
     boolean separateSlots(){return mobile!=null&&stacked==null;}
     int count(){return rows.size();}
     float labelOffset(ViewGroup container,float density){
+        if(ICONS.paused())return 0;
         WeakReference<Row> ref=rows.get(container);
         Row row=ref==null?null:ref.get();
         if(row==null)return 0;
@@ -47,6 +49,7 @@ final class IconLayout {
         return id!=0&&v.getId()==id;
     }
     void observe(ViewGroup container){
+        if(ICONS.paused())return;
         if(rows.containsKey(container)||!(container.getParent() instanceof LinearLayout parent))return;
         if(!named(container,"statusIcons"))return;
         // In quick_qs_status_icons the battery is a sibling of the icons strip.
@@ -196,8 +199,10 @@ final class IconLayout {
             applied.forEach((view,t)->t.update(view,1,0));
             applied.clear();reserve(0);
         }
+        final Protection.Layout changes=new Protection.Layout();
         void reserve(int next){
             if(next==margin||!(container.getLayoutParams() instanceof LinearLayout.LayoutParams lp))return;
+            if(listening)changes.changed(ICONS);
             lp.setMarginStart(lp.getMarginStart()-margin+next);
             margin=next;
             ModuleLog.event("图标布局","起始预留="+margin+"px");
@@ -214,7 +219,7 @@ final class IconLayout {
         }
         public boolean onPreDraw(){
             try{
-                if(container.getLayoutDirection()!=View.LAYOUT_DIRECTION_LTR||!sameRow()){
+                if(ICONS.paused()||container.getLayoutDirection()!=View.LAYOUT_DIRECTION_LTR||!sameRow()){
                     stop();return true;
                 }
                 // SystemIconFakeFrame draws the source even when its window is hidden.
@@ -263,7 +268,10 @@ final class IconLayout {
                     if(e.getValue().frame!=frame){e.getValue().update(e.getKey(),1,0);it.remove();}
                 }
                 reserve(Math.round(offset+Math.max(0,-dx)));
-            }catch(Throwable error){ModuleLog.error("图标容器布局",error);stop();}
+            }catch(Throwable error){
+                ICONS.error("图标容器布局",error);
+                if(ICONS.paused())try{stop();}catch(RuntimeException e){ModuleLog.error("恢复图标布局",e);}
+            }
             return true;
         }
     }

@@ -17,9 +17,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -52,7 +53,6 @@ import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sign
@@ -60,7 +60,8 @@ import kotlin.math.sign
 @Composable
 fun LiquidBottomTabs(
     selectedTabIndex: () -> Int,
-    onTabSelected: (index: Int) -> Unit,
+    pagePosition: () -> Float,
+    onTabSelected: suspend (index: Int) -> Unit,
     backdrop: Backdrop,
     tabsCount: Int,
     monochrome: Boolean = false,
@@ -99,25 +100,31 @@ fun LiquidBottomTabs(
 
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
         val animationScope = rememberCoroutineScope()
-        var currentIndex by remember(selectedTabIndex) {
-            mutableIntStateOf(selectedTabIndex())
-        }
-        val dampedDragAnimation = remember(animationScope) {
+        val selected by rememberUpdatedState(selectedTabIndex)
+        val progress by rememberUpdatedState(pagePosition)
+        var dragging by remember { mutableStateOf(false) }
+        var dragTarget by remember { mutableStateOf<Int?>(null) }
+        val dampedDragAnimation = remember(animationScope, tabWidth, isLtr, tabsCount) {
             DampedDragAnimation(
                 animationScope = animationScope,
-                initialValue = selectedTabIndex().toFloat(),
+                initialValue = selected().toFloat(),
                 valueRange = 0f..(tabsCount - 1).toFloat(),
                 visibilityThreshold = 0.001f,
                 initialScale = 1f,
                 pressedScale = 1.25f,
-                onDragStarted = {},
+                onDragStarted = {
+                    dragTarget = null
+                    dragging = true
+                },
                 onDragCancelled = {
-                    animateToValue(currentIndex.toFloat())
+                    dragging = false
+                    animateToValue(selected().toFloat())
                     animationScope.launch { offsetAnimation.animateTo(0f) }
                 },
                 onDragStopped = {
                     val targetIndex = targetValue.fastRoundToInt().fastCoerceIn(0, tabsCount - 1)
-                    currentIndex = targetIndex
+                    dragging = false
+                    if (targetIndex != selected()) dragTarget = targetIndex
                     animateToValue(targetIndex.toFloat())
                     animationScope.launch {
                         offsetAnimation.animateTo(
@@ -137,28 +144,34 @@ fun LiquidBottomTabs(
                 }
             )
         }
-        LaunchedEffect(selectedTabIndex) {
-            snapshotFlow { selectedTabIndex() }
-                .collectLatest { index ->
-                    currentIndex = index
-                }
-        }
         LaunchedEffect(dampedDragAnimation) {
-            snapshotFlow { currentIndex }
-                .drop(1)
-                .collectLatest { index ->
+            // Page motion is one-way input. Only a drag on the capsule can request a page change.
+            snapshotFlow { selected() }.collectLatest { index ->
+                if (!dragging && index.toFloat() != dampedDragAnimation.targetValue) {
                     dampedDragAnimation.animateToValue(index.toFloat())
-                    onTabSelected(index)
                 }
+            }
+        }
+        LaunchedEffect(dragTarget) {
+            val target = dragTarget ?: return@LaunchedEffect
+            try {
+                onTabSelected(target)
+            } finally {
+                if (dragTarget == target) dragTarget = null
+            }
+        }
+        val position = {
+            if (dragging || dragTarget != null) dampedDragAnimation.value
+            else progress().fastCoerceIn(0f, (tabsCount - 1).toFloat())
         }
 
-        val interactiveHighlight = remember(animationScope) {
+        val interactiveHighlight = remember(dampedDragAnimation) {
             InteractiveHighlight(
                 animationScope = animationScope,
                 position = { size, offset ->
                     Offset(
-                        if (isLtr) (dampedDragAnimation.value + 0.5f) * tabWidth + panelOffset
-                        else size.width - (dampedDragAnimation.value + 0.5f) * tabWidth + panelOffset,
+                        if (isLtr) (position() + 0.5f) * tabWidth + panelOffset
+                        else size.width - (position() + 0.5f) * tabWidth + panelOffset,
                         size.height / 2f
                     )
                 }
@@ -240,8 +253,8 @@ fun LiquidBottomTabs(
                 .padding(horizontal = 4f.dp)
                 .graphicsLayer {
                     translationX =
-                        if (isLtr) dampedDragAnimation.value * tabWidth + panelOffset
-                        else size.width - (dampedDragAnimation.value + 1f) * tabWidth + panelOffset
+                        if (isLtr) position() * tabWidth + panelOffset
+                        else size.width - (position() + 1f) * tabWidth + panelOffset
                 }
                 .then(interactiveHighlight.gestureModifier)
                 .then(dampedDragAnimation.modifier)

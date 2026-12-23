@@ -177,31 +177,29 @@ public class Check {
                 ||!Protocol.badgeOverlap(28,220,223,600,4)||Protocol.badgeOverlap(28,220,224,600,4)
                 ||Protocol.badgeOverlap(28,220,0,28,4)||Protocol.badgeOverlap(28,220,150,150,4))
             throw new AssertionError("clock badge cloud boundary and restoration");
-        Protocol.BadgeReturn badge=new Protocol.BadgeReturn();
-        for(int i=0;i<=100;i++){
-            badge.update(i/100f);
-            if(badge.alpha()!=0)throw new AssertionError("badge visible on expansion");
+        for(int i=1;i<=100;i++){
+            float alpha=i/100f;
+            if(Protocol.badgeAlpha(alpha,alpha)!=255||Protocol.badgeAlpha(0,alpha)!=0
+                    ||Protocol.badgeAlpha(alpha*.5f,alpha)!=128||Protocol.badgeAlpha(1,alpha)!=255)
+                throw new AssertionError("notification opacity "+i);
         }
-        for(int i=99;i>=0;i--){
-            int last=badge.alpha();
-            boolean redraw=badge.update(i/100f);
-            if(badge.alpha()<last||i>=45&&badge.alpha()!=0||i<=15&&badge.alpha()!=255||
-                    i==30&&Math.abs(badge.alpha()-128)>1||badge.alpha()!=0&&!redraw)
-                throw new AssertionError("badge return at "+i);
-        }
-        if(!badge.update(.2f)||badge.alpha()!=0||!badge.update(.15f)||badge.alpha()!=255||
-                badge.update(.15f)||badge.alpha()!=255||!badge.update(.18f)||badge.alpha()!=0)
-            throw new AssertionError("badge on swipe reversal or pause");
-        badge.update(1);
-        if(!badge.update(0)||badge.alpha()!=255||!badge.update(Float.NaN)||badge.alpha()!=0)
-            throw new AssertionError("badge on skipped or invalid frames");
-        System.out.println("Clock badge expansion, early return, pause and reversal passed");
+        if(Protocol.badgeAlpha(1,0)!=0||Protocol.badgeAlpha(Float.NaN,1)!=0)
+            throw new AssertionError("invisible clock or invalid opacity");
+        System.out.println("Notification mirror opacity passed");
         if(Protocol.clockEnd(21,0,false,60)!=61||Protocol.clockEnd(21,0,false,0)!=21||
            Protocol.clockEnd(21,14,true,60)!=75||Protocol.clockEnd(21,14,true,0)!=14)
             throw new AssertionError("clock icon spacing and padding restoration");
         String[] slots={"zen","volume","mute","alarm_clock","headset","nfc","bluetooth","location","wifi"};
         int[] bits={1,2,2,8,16,32,64,128,0};
         String[] targets={"location","volume","mute","zen"};
+        if(!Protocol.ClockSlot.onClockSide(369,0,1272)||Protocol.ClockSlot.onClockSide(829,0,1272)
+                ||Protocol.ClockSlot.onClockSide(0,70,1132)||Protocol.ClockSlot.onClockSide(636,70,1132)
+                ||Protocol.ClockSlot.onClockSide(369,0,0))throw new AssertionError("native pin position");
+        for(int mask:new int[]{0,2,128,130})for(boolean visible:new boolean[]{false,true})
+            for(boolean rendered:new boolean[]{false,true}){
+                boolean replace=Protocol.ClockSlot.replaceLeftLocation(mask,visible,rendered);
+                if(replace!=(mask>=128&&visible&&rendered))throw new AssertionError("restore native pin");
+            }
         for(Boolean request:new Boolean[]{null,false,true}){
             if(!Protocol.ClockSlot.locationVisible(true,request)
                     ||Protocol.ClockSlot.locationVisible(false,request)
@@ -325,6 +323,57 @@ public class Check {
         if(log.snapshot().contains("stage")||log.snapshot().contains("worker"))throw new AssertionError("clear");
         System.out.println("Module logs: ordering, concurrency, privacy, stacks, cause cycles, limits and clearing passed");
     }
+    private static void displayHistory(){
+        DisplayHistory.clear();
+        Object host=new Object();
+        var pre=new DisplayHistory.Track("堆叠预绘制",host);
+        var draw=new DisplayHistory.Track("堆叠绘制",host);
+        DisplayHistory.location.add("时钟后=静音 左定位=测试");
+        DisplayHistory.network.add("Wi-Fi=false 移动数据=true");
+        pre.record("就绪","5G",58,0,58);
+        draw.record("已提交","5G",55,49,58);
+        for(int i=0;i<5000;i++){
+            if(pre.record("就绪","5G",58+i%2,0,58)||draw.record("已提交","5G",55,49,58))
+                throw new AssertionError("frame spam");
+        }
+        var format=new java.text.SimpleDateFormat("HH:mm:ss.SSS",Locale.ROOT);
+        var latest=new StringBuilder();
+        pre.appendLatest(latest,format);
+        if(!latest.toString().contains("可用=59 预留=58 连续=5001"))throw new AssertionError(latest);
+        if(pre.record("内容隐藏","5G",58,0,58))draw.reset();
+        if(pre.record("就绪","5G",58,0,58))draw.reset();
+        draw.appendLatest(latest,format);
+        if(!latest.toString().contains("之后尚无绘制记录"))throw new AssertionError(latest);
+        if(!draw.record("已提交","5G",55,49,58))throw new AssertionError("missed resume");
+        latest.setLength(0);
+        draw.appendLatest(latest,format);
+        if(latest.toString().contains("尚无")||!latest.toString().endsWith("连续=1"))throw new AssertionError(latest);
+        draw.record("宽度不足","5G",36,49,58);
+        draw.record("已提交","5G",55,49,58);
+        draw.record("已提交","4G",55,49,58);
+        String report=DisplayHistory.report();
+        if(!report.contains("大号制式 · 8 条")||!report.contains("宽度不足 可用=36 需要=49")||
+            report.lastIndexOf("5G 已提交")<report.indexOf("宽度不足")||!report.contains("4G 已提交"))
+            throw new AssertionError(report);
+        for(int i=0;i<100;i++)DisplayHistory.labels.add("row"+i+" "+"x".repeat(300));
+        report=DisplayHistory.report();
+        if(!report.contains("时钟后=静音")||!report.contains("移动数据=true")||!report.contains("大号制式 · 64 条，已覆盖 44 条")
+            ||!report.contains("row99 ")||!report.contains("row36 ")||report.contains("row35 "))throw new AssertionError("independent histories");
+        for(int i=0;i<25;i++){
+            DisplayHistory.location.add("L".repeat(520));
+            DisplayHistory.network.add("N".repeat(120));
+        }
+        report=DisplayHistory.report();
+        if(report.length()>=Protocol.DISPLAY_LIMIT||!report.contains("row99 "))throw new AssertionError("display budget");
+        DisplayHistory.clear();
+        latest.setLength(0);
+        draw.appendLatest(latest,format);
+        if(!latest.toString().endsWith("暂无记录"))throw new AssertionError(latest);
+        if(DisplayHistory.report().contains("row99 ")||!draw.record("已提交","4G",55,49,58))
+            throw new AssertionError("clear did not reset state");
+        DisplayHistory.clear();
+        System.out.println("Display transitions, resume, deduplication, separate history limits and clear passed");
+    }
     private static void clockHistory(){
         ClockHistory h=new ClockHistory();
         h.add(10,ClockHistory.Source.MODEL,"INVISIBLE");
@@ -348,13 +397,74 @@ public class Check {
             !Protocol.bounded("ok",20).equals("ok"))throw new AssertionError("diagnostic truncation");
         System.out.println("Clock history ordering, deduplication, eviction and response limits passed");
     }
+    private static void protection(){
+        long now=100_000;
+        for(int mask=0;mask<8;mask++){
+            Protection.Exits recent=new Protection.Exits(now,60_000,0,0);
+            for(int i=0;i<3;i++){
+                if(recent.add(50-i,now-2000-i*9000,(mask&(1<<i))!=0)!=(i==2&&mask==7))
+                    throw new AssertionError("only three consecutive faults in 20s");
+            }
+        }
+        for(long oldest:new long[]{now-20_001,now+1}){
+            Protection.Exits exits=new Protection.Exits(now,60_000,0,0);
+            if(exits.add(3,now-1,true)||exits.add(2,now-2,true)||exits.add(1,oldest,true))
+                throw new AssertionError("stale or invalid exit");
+        }
+        Protection.Exits previousBoot=new Protection.Exits(now,3000,0,0);
+        if(previousBoot.add(3,now-1,true)||previousBoot.add(2,now-2,true)||previousBoot.add(1,now-3001,true))
+            throw new AssertionError("previous boot");
+        Protection.Exits manual=new Protection.Exits(now,60_000,25,56_000);
+        if(manual.add(26,now-1000,true)||manual.add(25,now-3000,true)||manual.add(24,now-4000,true))
+            throw new AssertionError("explicit restart must break streak");
+        Protection.Exits repeated=new Protection.Exits(now,60_000,0,0);
+        for(int i=0;i<10;i++)if(repeated.add(100-i,now-i*1000,false))
+            throw new AssertionError("rapid manual restarts");
+        Protection.Exits duplicate=new Protection.Exits(now,60_000,0,0);
+        for(int i=0;i<3;i++)if(duplicate.add(12,now-1000,true))
+            throw new AssertionError("same exit repeated");
+        Protection.Exits expired=new Protection.Exits(now,60_000,25,49_999);
+        if(expired.add(26,now-1000,true)||expired.add(25,now-3000,true)||!expired.add(24,now-4000,true))
+            throw new AssertionError("restart marker must expire");
+        Protection.Failures errors=new Protection.Failures();
+        if(errors.repeated("draw","A",0)||errors.repeated("draw","B",1)||errors.repeated("measure","A",2)
+                ||errors.repeated("draw","A",1000)||errors.repeated("draw","A",5001)
+                ||!errors.repeated("draw","A",6000))throw new AssertionError("failure site, type and rolling window");
+        for(int step:new int[]{7,16,33}){
+            Protection.Layout layout=new Protection.Layout();
+            for(int t=0;t<2000;t+=step){
+                boolean expected=t>=1500&&t/step>=47;
+                if(layout.looping(t)!=expected)throw new AssertionError("layout loop "+step+" "+t);
+            }
+            if(layout.looping(2200))throw new AssertionError("idle resets layout loop");
+        }
+        Protection.Layout changing=new Protection.Layout();
+        for(int i=0;i<400;i++){
+            if(i%40==0)Protection.Layout.settingsChanged();
+            if(changing.looping(i*20)||changing.looping(i*20))throw new AssertionError("user edits or duplicate frame");
+        }
+        List<String> alerts=new ArrayList<>();
+        Protection.alert=alerts::add;
+        Protection.Feature.LOCATION.pause("持续重复调整布局");
+        Protection.Feature.LOCATION.pause("重复通知");
+        if(alerts.size()!=1||!Protection.notice().contains("左侧定位适配")||!Protection.notice().contains("持续重复调整布局")
+                ||Protection.Feature.CLOCK.paused()||Protection.Feature.BATTERY.paused())
+            throw new AssertionError("feature isolation or notice");
+        Protection.Feature.ICONS.pause("图标容器布局");
+        if(alerts.size()!=2||!alerts.get(1).contains("图标大小与间距")||!alerts.get(1).contains("左侧定位适配"))
+            throw new AssertionError("multiple paused features");
+        Protection.alert=null;
+        System.out.println("Startup fault streaks, manual restarts, isolated failures, notices and layout loop limits passed");
+    }
     public static void main(String[] args)throws Exception{
+        protection();
         if(Protocol.handleLength(Protocol.LENGTH_DEFAULT)!=92||Protocol.handleBottom(Protocol.BOTTOM_DEFAULT)!=22
                 ||Protocol.handleLength(Integer.MIN_VALUE)!=40||Protocol.handleLength(Integer.MAX_VALUE)!=200
                 ||Protocol.handleBottom(-1)!=0||Protocol.handleBottom(Integer.MAX_VALUE)!=120
                 ||Protocol.handleLength(133)!=133||Protocol.handleBottom(65)!=65)
             throw new AssertionError("Gesture handle defaults, bounds and custom values");
         moduleDiagnostics();
+        displayHistory();
         clockHistory();
         clockIcons();
         inlineCharge();
