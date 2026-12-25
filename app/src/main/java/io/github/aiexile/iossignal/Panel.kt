@@ -39,6 +39,7 @@ private val icons = listOf(Art.Adjust, Art.Icons, Art.Phone, Art.Info)
 private data object PanelHome : NavKey, java.io.Serializable
 private enum class IconPage(val title: String, val art: Art, val tint: Long) : NavKey {
     CLOCK("时钟与图标", Art.Clock, 0xFF347EFF),
+    RETURN("状态栏返回", Art.Back, 0xFF2379CE),
     NOTIFICATIONS("左侧通知", Art.Notifications, 0xFF805AE7),
     NETWORK("信号与网络", Art.Signal, 0xFF009C94),
     BATTERY("电池与充电", Art.Battery, 0xFF26A65B),
@@ -51,7 +52,8 @@ private val defaults = mapOf(AppleFont.RAT.custom to false, AppleFont.BATTERY.cu
     APPLE_RAT to false, APPLE_BATTERY to false, "style" to true, "inside" to false, "hide" to true, "large" to true,
     "arrows" to true, "merge" to true, AUTO_LOCATION to true, GLYPHS to true, ANIMATE to true,
     FOCUS to false, CAPSULES to false, HIDE_APPS to false, NOTIFICATION_SIZE to false,
-    IMMERSIVE_NAV to false)
+    IMMERSIVE_NAV to false, ReturnPolicy.ENABLED to false, ReturnPolicy.APPLE to true,
+    ReturnPolicy.SETTINGS to true, ReturnPolicy.NOTIFICATIONS to true)
 
 
 internal class Panel : Screen() {
@@ -61,6 +63,7 @@ internal class Panel : Screen() {
     private val liveWeights = mutableStateMapOf<AppleFont,Int>()
     private var livePercent by mutableStateOf<Int?>(null)
     private var settings: SharedPreferences? = null
+    private val returns = ReturnSettings()
     var connected by mutableStateOf(false)
         private set
     var tuning by mutableStateOf(Tuning())
@@ -168,7 +171,7 @@ internal class Panel : Screen() {
 
     @Composable
     private fun IconDetail(detail: IconPage, covered: Boolean, onBack: () -> Unit) {
-        val preview = detail != IconPage.NAVIGATION
+        val preview = detail != IconPage.NAVIGATION && detail != IconPage.RETURN
         GlassPage(detail.title, rememberLazyListState(), onBack = onBack, covered = covered,
             pinned = if (preview) { fraction -> PinnedPreview(fraction) } else null) {
             if (preview) {
@@ -177,6 +180,29 @@ internal class Panel : Screen() {
             }
             when (detail) {
                 IconPage.CLOCK -> clockItems()
+                IconPage.RETURN -> {
+                    item {
+                        GlassCard {
+                            Toggle(ReturnPolicy.ENABLED,"状态栏返回",if (connected) "跨应用跳转后，轻点时钟左侧的名称逐级返回" else "未连接时仅供预览，修改不会保存")
+                            if (flags.getValue(ReturnPolicy.ENABLED)) {
+                                Divider()
+                                Toggle(ReturnPolicy.APPLE,"苹果字体","字母和数字使用 SF Pro，中文跟随系统")
+                            }
+                        }
+                    }
+                    if (flags.getValue(ReturnPolicy.ENABLED)) {
+                        item {
+                            GlassCard {
+                                Label("其他显示场景",16,bold = true,modifier = Modifier.padding(16.dp))
+                                Divider()
+                                Toggle(ReturnPolicy.SETTINGS,"跳转系统设置","从应用打开权限、网络等设置页面")
+                                Divider()
+                                Toggle(ReturnPolicy.NOTIFICATIONS,"点击通知跳转","通过通知栏或横幅打开其他应用")
+                            }
+                        }
+                        returns.items(this,this@Panel,fonts,flags.getValue(ReturnPolicy.APPLE))
+                    }
+                }
                 IconPage.NOTIFICATIONS -> notificationItems()
                 IconPage.NETWORK -> networkItems()
                 IconPage.BATTERY -> batteryItems()
@@ -219,6 +245,7 @@ internal class Panel : Screen() {
             tuning = Tuning().apply { read { p?.getInt(it.key,it.initial) ?: it.initial } }
             available = matched
             flags = defaults.mapValues { (key, initial) -> supported(key) && (p?.getBoolean(key, initial) ?: initial) }
+            returns.read(p)
             weights = AppleFont.entries.associateWith { font ->
                 AppleFont.resolve(true,true,p?.getInt(font.weight,REGULAR) ?: REGULAR)
             }
@@ -426,6 +453,7 @@ internal class Panel : Screen() {
     }
 
     private fun summary(page: IconPage): String = when (page) {
+        IconPage.RETURN -> if (flags.getValue(ReturnPolicy.ENABLED)) "已开启" else "关闭"
         IconPage.CLOCK -> when {
             mask != 0 -> "已选 ${mask.countOneBits()} 项"
             custom != Protocol.Symbol.NONE -> custom.title

@@ -89,6 +89,8 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
                 if(pending.isEmpty()||!pending.equals(i.getStringExtra("probe")))return;
                 String summary=i.getStringExtra("summary");
                 if(summary==null||summary.length()>Protocol.SUMMARY_LIMIT)return;
+                // Recover the current start on ROMs that block the early broadcasts.
+                StartupReceiver.record(c,i.getStringExtra("startup"));
                 String display=i.getStringExtra("displayDetails");
                 if(display!=null&&!display.isEmpty()&&display.length()<=Protocol.DISPLAY_LIMIT)
                     summary+="\n\n"+display;

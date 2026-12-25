@@ -180,7 +180,7 @@ private fun Panel.options(title: String, a: String, first: () -> Unit, b: String
 }
 
 @Composable
-private fun Field(hint: String, text: String, limit: Int, lines: Int = 1, onChange: (String) -> Unit) {
+internal fun Field(hint: String, text: String, limit: Int, lines: Int = 1, onChange: (String) -> Unit) {
     BasicTextField(text,{ onChange(it.take(limit)) },
         Modifier.fillMaxWidth().background(colors.tint.copy(.75f),RoundedCornerShape(16.dp))
             .padding(14.dp).semantics { contentDescription = hint },

@@ -77,7 +77,7 @@ final class Protection {
         LOCATION("左侧定位适配"), BADGE("时钟后图标"), CLOCK("时钟样式"),
         ICONS("图标大小与间距"), PLAIN("单排信号"), GAP("切网间距"),
         VPN("VPN 角标合并"), STACKED("双卡大号制式"), NOTIFICATIONS("通知图标调整"),
-        BATTERY("电池布局"), STYLE("内置图标"), NAV("沉浸式横条");
+        BATTERY("电池布局"), STYLE("内置图标"), NAV("沉浸式横条"), RETURN("状态栏返回");
         final String title;
         private final Failures failures=new Failures();
         private volatile String reason;

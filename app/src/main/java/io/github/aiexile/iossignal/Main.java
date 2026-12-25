@@ -16,7 +16,9 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class Main extends XposedModule {
-    private static final String PKG = Protocol.SYSTEM, TAG = "iOS27StatusBar";
+    private static final String PKG = Protocol.SYSTEM, TAG = StartupLog.TAG;
+    private StartupLog startup;
+    private final StringJoiner skipped=new StringJoiner(", ");
     private StatusStyle style;
     private boolean styleEnabled;
     private final Map<String,String> hooks=new LinkedHashMap<>();
@@ -28,6 +30,8 @@ public final class Main extends XposedModule {
     private final PlainMobile plain=new PlainMobile(tuning,fonts);
     private final StatusClock clocks=new StatusClock(tuning);
     private final ClockIcons clockIcons=new ClockIcons(clocks);
+    private StatusReturn statusReturn;
+    private Runnable refreshReturn;
     private final IconLayout icons=new IconLayout(tuning,this::hasLabel,()->style!=null&&!Protection.Feature.STYLE.paused()&&this.hide);
     private boolean hasLabel(ViewGroup host){
         PlainMobile.Row row=plain.row(host);
@@ -147,6 +151,7 @@ public final class Main extends XposedModule {
                 .append("\n布局设置  ").append(tuning.summary()).append('\n');
             lines.append("堆叠漫游入口调用=").append(roamSeen).append('\n');
             lines.append("手势导航  ").append(navigation==null?"未加载":navigation.report()).append('\n');
+            lines.append("状态栏返回  ").append(statusReturn==null?"未加载":statusReturn.report()).append('\n');
             for(Map.Entry<String,String> item:hooks.entrySet()){
                 lines.append(item.getKey()).append("  ").append(item.getValue()).append('\n');
             }
@@ -182,6 +187,7 @@ public final class Main extends XposedModule {
             app.sendBroadcast(new Intent(Protocol.RESPONSE).setPackage(Protocol.APP)
                 .putExtra(Protection.NOTICE,protection).putExtra(Protection.PID,android.os.Process.myPid())
                 .putExtra("probe",nonce).putExtra("ok",ok)
+                .putExtra("startup",collect&&startup!=null?startup.encode():"")
                 .putExtra("version",BuildConfig.VERSION_NAME).putExtra("features",mask)
                 .putExtra("textReached",plain.typeSeen||textSeen.get())
                 .putExtra("style",styleEnabled).putExtra("styleOk",styleOk).putExtra("styleStatus",styleStatus)
@@ -195,7 +201,10 @@ public final class Main extends XposedModule {
     private interface Installer {void install(ClassLoader cl)throws Exception;}
     private boolean install(String feature,ClassLoader cl,Installer installer){
         try{installer.install(cl);hooks.put(feature,"就绪");return true;}
-        catch(Throwable e){hooks.put(feature,"跳过 · "+Match.reason(e));warn(feature,e);return false;}
+        catch(Throwable e){
+            skipped.add(feature+"="+e.getClass().getSimpleName());
+            hooks.put(feature,"跳过 · "+Match.reason(e));warn(feature,e);return false;
+        }
     }
     private final AtomicBoolean ready=new AtomicBoolean(), textSeen=new AtomicBoolean(), wifiSeen=new AtomicBoolean();
     private volatile int ratWeight;
@@ -239,6 +248,10 @@ public final class Main extends XposedModule {
     private Method readState,writeState,getSlot,visibleState,appliedTint;
     private int signalId;
     private final SharedPreferences.OnSharedPreferenceChangeListener listener=(p,k)->ui.post(()->{
+        if(refreshReturn!=null&&(k==null||k.startsWith("return_"))){
+            refreshReturn.run();
+            if(k!=null)return;
+        }
         if(k==null||Protocol.HANDLE_LENGTH.equals(k)||Protocol.HANDLE_BOTTOM.equals(k)){
             refreshNavigation();
             if(k!=null)return;
@@ -270,6 +283,7 @@ public final class Main extends XposedModule {
             tuning.read(o->prefs.getInt(o.key,o.initial));
             clocks.refresh();
             clockIcons.refresh(prefs);
+            if(statusReturn!=null)statusReturn.queueFit();
             icons.refresh();
             if(batteryHook)battery.settings(inside,batteryWeight);
             if(arrowState!=null)try{writeState.invoke(arrowState,Boolean.valueOf(arrows));}catch(Throwable e){warn("箭头设置",e);}
@@ -813,6 +827,7 @@ public final class Main extends XposedModule {
                     }
                 }catch(ReflectiveOperationException|RuntimeException ignored){ModuleLog.error("时钟避让",ignored);/* Restore on unsupported ROMs. */}
                 clockIcons.avoidCloud(container,clock,hidden,left,right);
+                if(statusReturn!=null&&statusReturn.enabled())statusReturn.cloud(clock,hidden,left,right);
             }
             for(int i=0;i<container.getChildCount();i++){
                 if(!(container.getChildAt(i) instanceof ViewGroup host))continue;
@@ -1336,17 +1351,29 @@ public final class Main extends XposedModule {
         battery=b;b.start(inside,batteryWeight);
     }
     private ImmersiveNavigation navigation;
+    private boolean frameworkLog(int priority,String message){
+        try{log(priority,TAG,message);return true;}
+        catch(Throwable ignored){return false;}
+    }
+    private void finishStartup(Context context,int priority,String message){
+        boolean sent=frameworkLog(priority,message);
+        startup=new StartupLog(startup.start(),startup.pid(),startup.entry(),
+            startup.sent(),System.currentTimeMillis(),message,sent);
+        StartupReceiver.send(context,startup);
+    }
     @Override public void onPackageReady(PackageReadyParam p){
         if(!PKG.equals(p.getPackageName()) || !PKG.equals(Application.getProcessName()) || !ready.compareAndSet(false,true))return;
         ui=new Handler(Looper.getMainLooper());
         ModuleLog.event("模块","进入 SystemUI "+BuildConfig.VERSION_NAME);
-        try{log(Log.INFO,TAG,"SystemUI entry "+BuildConfig.VERSION_NAME+" / API "+Build.VERSION.SDK_INT);}catch(Throwable ignored){}
+        String entry="SystemUI entry "+BuildConfig.VERSION_NAME+" / API "+Build.VERSION.SDK_INT;
+        startup=new StartupLog(System.currentTimeMillis(),android.os.Process.myPid(),entry,
+            frameworkLog(Log.INFO,entry),0,"",false);
         try{
             channel=getRemotePreferences(Protocol.CHANNEL);
             lastProbe=channel.getString("probe","");
             lastClear=channel.getString("clearLogs","");
             channel.registerOnSharedPreferenceChangeListener(commands);
-        }catch(Throwable e){warn("诊断注册",e);}
+        }catch(Throwable e){channel=null;warn("诊断注册",e);}
         ClassLoader cl=p.getClassLoader();
         watch=new NetworkWatch(ui,this::networkChanged);
         Context app=null;
@@ -1369,16 +1396,25 @@ public final class Main extends XposedModule {
     private void startOnce(Context context,ClassLoader cl){
         if(context!=null&&!PKG.equals(context.getPackageName()))return;
         if(!started.compareAndSet(false,true))return;
+        StartupReceiver.send(context,startup);
         try{
             Protection.alert=message->ui.post(()->protectionChanged(message));
             if(context!=null&&ProcessDiagnostics.crashLoop(context,channel)){
                 ModuleLog.event("启动保护",Protection.BOOT);
                 hooks.put("启动保护","已跳过所有界面修改");
+                finishStartup(context,Log.WARN,"启动保护 · 已跳过所有界面修改");
                 Protection.publish(Protection.BOOT);
                 return;
             }
             installFeatures(context,cl);
-        }catch(Throwable e){warn("启动初始化",e);}
+            // Only fixed feature labels and exception classes, never throwable messages.
+            finishStartup(context,Log.INFO,"Ready · 设置通道="+(prefs!=null?"已连接":"未连接")+
+                " · 诊断通道="+(channel!=null?"已连接":"未连接")+" · 启动时接口匹配="+
+                Integer.bitCount(features())+"/"+Match.COUNT+(skipped.length()==0?"":" · 跳过 "+skipped));
+        }catch(Throwable e){
+            finishStartup(context,Log.ERROR,"初始化异常 · "+e.getClass().getName());
+            warn("启动初始化",e);
+        }
         finally{initialized=true;}
     }
     private void protectionChanged(String message){
@@ -1390,6 +1426,8 @@ public final class Main extends XposedModule {
             if(Protection.Feature.VPN.paused()){refreshVpn();redraw();}
             if(Protection.Feature.STACKED.paused())updateMobiles();
             if(Protection.Feature.NOTIFICATIONS.paused())clockIcons.restoreNotifications();
+            if(statusReturn!=null&&(Protection.Feature.RETURN.paused()||Protection.Feature.CLOCK.paused()))
+                statusReturn.stop();
         }catch(RuntimeException|LinkageError e){ModuleLog.error("恢复系统布局",e);}
         ui.postDelayed(()->{
             if(!message.equals(Protection.notice()))return;
@@ -1429,6 +1467,17 @@ public final class Main extends XposedModule {
             install("锁屏隐藏时钟后图标",cl,loader->clockIcons.installKeyguard(this,loader,this::onUnlock));
             install("定位自动补位",cl,loader->clockIcons.installLocation(this,loader));
             install("时钟胶囊",cl,loader->clocks.installCapsule(this,loader));
+            refreshReturn=()->{
+                try{
+                    if(statusReturn==null&&prefs.getBoolean(ReturnPolicy.ENABLED,false)){
+                        StatusReturn control=new StatusReturn(clocks,clockIcons,fonts);
+                        if(install("应用返回入口",cl,loader->control.install(context,loader,this)))
+                            statusReturn=control;
+                    }
+                    if(statusReturn!=null)statusReturn.configure(prefs);
+                }catch(Throwable e){warn("应用返回设置",e);}
+            };
+            refreshReturn.run();
             install("录屏状态",cl,loader->clockIcons.events.installRecording(this,loader));
             install("通话、导航与录屏通知",cl,loader->clockIcons.events.installNotices(this,loader));
             install("睡眠与驾驶模式",cl,loader->clockIcons.events.installZen(this,loader));
@@ -1467,7 +1516,6 @@ public final class Main extends XposedModule {
                 install("切网占位",cl,this::setupHandover);
         }
         ModuleLog.event("模块","初始化完成");
-        try{log(Log.INFO,TAG,"Ready "+hooks.toString());}catch(Throwable ignored){}
     }
 }
 

@@ -19,6 +19,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.kyant.backdrop.catalog.components.*
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.net.Uri
+import android.provider.OpenableColumns
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.os.Build
 import android.os.Bundle
 import android.widget.ImageView
@@ -118,19 +122,36 @@ internal class Details : Screen() {
     private var busy by mutableStateOf(false)
     private var exportText: String? = null
     private var exportStamp = 0L
-    private var zip = false
+    private enum class Format { TXT, DIAGNOSTIC, FULL }
+    private var format = Format.TXT
+    private var original by mutableStateOf<Uri?>(null)
+    private val pickLog = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        original = uri?.takeIf { it.scheme == "content" }
+    }
     private val export = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val pack = format
+        val source = if (pack == Format.TXT) null else original.also { original = null }
         val text = exportText ?: return@registerForActivityResult
         exportText = null
         val uri = result.data?.data ?: return@registerForActivityResult
         if (result.resultCode != RESULT_OK || uri.scheme != "content") return@registerForActivityResult
-        val pack = zip
+        if (uri == source) {
+            toast("保存位置与原始日志相同，请重新导出")
+            return@registerForActivityResult
+        }
         Thread({
             val message = try {
                 requireNotNull(contentResolver.openOutputStream(uri,"wt")).use {
-                    if (pack) Survey.archive(this,text,it) else it.write(text.toByteArray())
+                    if (pack == Format.TXT) {
+                        it.write(text.toByteArray())
+                        "已导出报告"
+                    } else {
+                        val attachment = source?.let { file ->
+                            DiagnosticArchive.Attachment { requireNotNull(contentResolver.openInputStream(file)) }
+                        }
+                        Survey.archive(this,text,it,pack == Format.FULL,attachment)
+                    }
                 }
-                "已导出报告"
             } catch (e: Exception) {
                 ModuleLog.error("导出报告",e)
                 "导出失败，请检查系统文件权限或改用 TXT"
@@ -148,10 +169,29 @@ internal class Details : Screen() {
             refreshPage()
             exportText = report
         } else if (exportStamp != 0L) toast("报告已变更，请重新导出")
-        zip = state?.getBoolean("zip") ?: false
+        format = Format.entries.getOrNull(state?.getInt("format") ?: 0) ?: Format.TXT
+        original = state?.getParcelable("original",Uri::class.java)
         autoCheck = autoEnabled()
         feedback = if (autoCheck) "正在检查运行状态…" else "已关闭自动检查"
         setContent {
+            val file = original
+            var fileName by remember(file) { mutableStateOf("") }
+            LaunchedEffect(file) {
+                if (file == null) return@LaunchedEffect
+                val name = withContext(Dispatchers.IO) {
+                    runCatching {
+                        contentResolver.query(file,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use {
+                            if (it.moveToFirst()) it.getString(0) else null
+                        }
+                    }.getOrNull().orEmpty()
+                }
+                if (name.substringAfterLast('.',"").lowercase() in listOf("log","txt","zip")) {
+                    fileName = name.take(200)
+                } else {
+                    original = null
+                    toast("无法确认日志格式，请选择 LOG、TXT 或 ZIP 文件")
+                }
+            }
             GlassPage("收集适配信息",rememberLazyListState()) {
                 item {
                     GlassCard {
@@ -164,7 +204,7 @@ internal class Details : Screen() {
                         }
                         Column(Modifier.padding(start = 16.dp,end = 16.dp,bottom = 16.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Action("立即收集",Modifier.fillMaxWidth(),true) { probe(MANUAL) }
-                            Note("出现问题后请尽快收集，再导出 TXT。重启系统界面会清空该进程的运行事件。")
+                            Note("出现问题后尽快收集并导出诊断包。重启系统界面会清空当前运行事件，启动记录单独保留。")
                             Label(feedback,14,if (warning) colors.warn else colors.accent)
                         }
                     }
@@ -175,15 +215,19 @@ internal class Details : Screen() {
                             Label("本地报告",18,bold = true)
                             Note(stamp)
                             val ready = report.isNotEmpty() && !busy
+                            val zipReady = ready && (file == null || fileName.isNotEmpty())
                             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                Action("导出 TXT",Modifier.weight(1.35f),enabled = ready) { save(false) }
+                                Action("导出 TXT",Modifier.weight(1.35f),enabled = ready) { save(Format.TXT) }
                                 Action("复制",Modifier.weight(1f),enabled = ready) {
                                     getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("适配报告",report))
                                     toast("已复制报告")
                                 }
                                 Action("清除",Modifier.weight(1f),enabled = true) {
-                                    confirm("清除本地报告和事件？","同时清除应用崩溃样本，并请求清空系统界面模块的内存记录。已导出文件和系统退出记录不受影响。","确认清除") {
+                                    confirm("清除本地报告和事件？","同时清除应用崩溃样本、启动记录和日志副本，并请求清空系统界面模块的内存记录。已导出文件、框架原始日志和系统退出记录不受影响。","确认清除") {
                                         local.edit().remove("report").remove("stamp").remove("survey").remove("result").remove("last").remove("appCrash").apply()
+                                        original = null
+                                        runCatching { StartupReceiver.clear(this@Details) }
+                                            .onFailure { toast("启动记录未能清除") }
                                         ModuleLog.clear()
                                         runCatching {
                                             val channel = requireNotNull(service).getRemotePreferences(Protocol.CHANNEL)
@@ -193,10 +237,21 @@ internal class Details : Screen() {
                                     }
                                 }
                             }
-                            Action("导出完整适配包 · ZIP",Modifier.fillMaxWidth(),enabled = ready) {
-                                confirm("导出完整适配包？","包含诊断报告及当前机型的系统界面 APK（${Survey.size(this@Details)}）。仅在开发者需要排查混淆或布局差异时使用。请确认有权分享，文件不会自动发送。","选择保存位置") { save(true) }
+                            Action("导出诊断包 · ZIP",Modifier.fillMaxWidth(),true,enabled = zipReady) { save(Format.DIAGNOSTIC) }
+                            Note("两种 ZIP 均含报告、最近 5 次启动记录和本模块发往 LSPosed 的启动日志副本。默认不含框架原始日志。")
+                            Action("导出完整适配包 · ZIP",Modifier.fillMaxWidth(),enabled = zipReady) {
+                                confirm("导出完整适配包？","在诊断包基础上附加当前机型的系统界面 APK（${Survey.size(this@Details)}）。仅在开发者需要排查混淆或布局差异时使用。请确认有权分享，文件不会自动发送。","选择保存位置") { save(Format.FULL) }
                             }
-                            Note("报告仅保存在本机，不自动上传。包含设备、框架、设置、网络状态、布局与字体、近期事件、异常堆栈和进程退出原因。不会采集通知正文、网络名称、IP 或设备序列号。")
+                            Action(if (original == null) "另附 LSPosed 原始日志…" else "已选原始日志 · 点击移除",Modifier.fillMaxWidth(),enabled = ready) {
+                                if (original != null) original = null
+                                else confirm("附加原始日志？","请先在 LSPosed 导出日志，再选择对应的 ZIP、LOG 或 TXT 文件（最多 8 MiB）。文件会原样附在下一次 ZIP 导出中，可能含其他模块和个人信息，请先检查内容。","选择日志") {
+                                    try {
+                                        pickLog.launch(arrayOf("text/plain","application/zip","application/x-zip-compressed","application/octet-stream","application/x-log"))
+                                    } catch (e: android.content.ActivityNotFoundException) { toast("未找到文件选择器") }
+                                }
+                            }
+                            if (file != null) Note(if (fileName.isEmpty()) "正在检查文件名…" else "下一次导出 ZIP 时会原样附加「$fileName」。请确认内容可以分享。")
+                            Note("应用生成的报告仅保存在本机，不自动上传。包含设备、框架、设置、网络状态、布局与字体、近期事件、异常堆栈和进程退出原因。不会采集通知正文、网络名称、IP 或设备序列号。")
                             if (report.isEmpty()) Note("点击「立即收集」可生成并查看报告。")
                         }
                     }
@@ -234,17 +289,23 @@ internal class Details : Screen() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         if (exportText != null) outState.putLong("exportStamp",exportStamp)
-        outState.putBoolean("zip",zip)
+        outState.putInt("format",format.ordinal)
+        outState.putParcelable("original",original)
     }
-    private fun save(pack: Boolean) {
+    private fun save(pack: Format) {
         exportText = report
         exportStamp = local.getLong("last",0L)
-        zip = pack
+        format = pack
+        val suffix = when (pack) {
+            Format.TXT -> ".txt"
+            Format.DIAGNOSTIC -> "-diagnostics.zip"
+            Format.FULL -> "-full.zip"
+        }
         try {
             export.launch(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(android.content.Intent.CATEGORY_OPENABLE)
-                .setType(if (zip) "application/zip" else "text/plain")
-                .putExtra(android.content.Intent.EXTRA_TITLE,"iOS-27-StatusBar-"+System.currentTimeMillis()+if (zip) ".zip" else ".txt"))
-        } catch (e: android.content.ActivityNotFoundException) { ModuleLog.error("打开导出器",e); toast("未找到文件选择器，请使用复制") }
+                .setType(if (pack == Format.TXT) "text/plain" else "application/zip")
+                .putExtra(android.content.Intent.EXTRA_TITLE,"iOS-27-StatusBar-"+System.currentTimeMillis()+suffix))
+        } catch (e: android.content.ActivityNotFoundException) { exportText = null; ModuleLog.error("打开导出器",e); toast("未找到文件选择器，请使用复制") }
     }
 }

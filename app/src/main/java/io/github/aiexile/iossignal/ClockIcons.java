@@ -32,6 +32,7 @@ final class ClockIcons {
             main.post(()->{
                 if(keyguard==showing)return;
                 keyguard=showing;
+                if(clocks.back!=null)clocks.back.keyguard(showing);
                 if(!showing)try{onUnlock.run();}
                 catch(RuntimeException|LinkageError e){ModuleLog.error("解锁刷新制式",e);}
                 for(ViewGroup row:rows.keySet()){
@@ -79,14 +80,14 @@ final class ClockIcons {
     private void loadGlyphs(XposedInterface module,View row){
         if(loaded)return;
         loaded=true;
+        arrow=new ClockGlyph(Protocol.Symbol.ARROW);
         var packages=row.getContext().getPackageManager();
         try{
             ClockGlyph.load(packages.getResourcesForApplication(module.getModuleApplicationInfo()));
         }catch(Exception unavailable){
             try{ClockGlyph.load(packages.getResourcesForApplication(Protocol.APP));}
-            catch(Exception ignored){ModuleLog.error("图标加载",ignored);return;}
+            catch(Exception ignored){ModuleLog.error("图标加载",ignored);}
         }
-        if(ClockGlyph.available(Protocol.Symbol.ARROW))arrow=new ClockGlyph(Protocol.Symbol.ARROW);
     }
     final ClockEvents events=new ClockEvents(this::changed);
     private boolean enabled(){return !BADGE.paused()&&(mask!=0||focus!=Protocol.Symbol.NONE||custom!=Protocol.Symbol.NONE);}
@@ -165,7 +166,7 @@ final class ClockIcons {
     }
 
     private final Rect visibleBounds=new Rect();
-    private boolean clockVisible(TextView time){
+    boolean clockVisible(TextView time){
         if(keyguard||time.length()==0||Color.alpha(time.getCurrentTextColor())==0
                 ||time.getWindowVisibility()!=View.VISIBLE||!time.isShown())return false;
         for(View v=time;;){
@@ -469,9 +470,11 @@ final class ClockIcons {
     }
     private final Map<ViewGroup,BadgeSpace> active=new WeakHashMap<>();
     TextView cloudClock(ViewGroup row){
-        return !BADGE.paused()&&active.containsKey(row)?clock(row):null;
+        boolean returning=clocks.back!=null&&clocks.back.enabled();
+        return returning||(!BADGE.paused()&&active.containsKey(row))?clock(row):null;
     }
     void avoidCloud(ViewGroup row,TextView clock,List<?> areas,int start,int end){
+        if(BADGE.paused())return;
         BadgeSpace space=active.get(row);
         if(space==null)return;
         boolean hide=false;

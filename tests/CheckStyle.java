@@ -113,12 +113,17 @@ class CheckStyle {
                 require(path.contains("M" + x + ".45," + center + "a"), "Unexpected dot position in " + name);
         }
 
+        String silent = xmlTree(aapt2, apk, all.get("drawable/clock_silent"));
+        require(silent.contains("E: vector") && silent.contains("M 7.63 4.58") && silent.contains("M 5.65 8.32")
+                && silent.contains("M 8.67 19.32") && silent.contains("M 3.55 3.36 L 20.65 20.46")
+                && silent.contains("strokeLineCap"), "Missing silent bell, clapper or diagonal slash");
         String vibration = xmlTree(aapt2, apk, all.get("drawable/clock_vibrate"));
         require(vibration.contains("E: vector") && vibration.contains("M 15.75 2")
                 && vibration.contains("m -2.5 16") && vibration.contains("m 6.88 -10.43")
                 && vibration.contains("m -17.5 0"), "Missing phone, home indicator or vibration waves");
         try (var app = new ZipFile(Path.of(apk).toFile())) {
             variableFont(app,filePath(all,"font/network_marks"),"45GA+");
+            variableFont(app,filePath(all,"font/return_latin"),"ABCdef012…");
             var face=variableFont(app,filePath(all,"font/battery_digits"),"0123456789%").deriveFont(32f);
             var context=new java.awt.font.FontRenderContext(null,true,true);
             var glyphs=face.createGlyphVector(context,"0123456789");
@@ -126,12 +131,12 @@ class CheckStyle {
                 require(glyphs.getGlyphMetrics(i).getAdvance()==glyphs.getGlyphMetrics(0).getAdvance(),
                         "Battery digits should have equal advances");
             System.out.println("Verified variable network marks and tabular battery digits (100-900)");
-            for(String icon:new String[]{"alarm","headphones","location","moon","silent"}){
+            for(String icon:new String[]{"alarm","headphones","moon"}){
                 String path=filePath(all,"raw/clock_"+icon);
                 require(app.getEntry(path)!=null,"Missing clock artwork "+path);
                 try(var stream=app.getInputStream(app.getEntry(path))){
                     var img=javax.imageio.ImageIO.read(stream);
-                    require(img!=null&&img.getWidth()==148&&img.getHeight()==(icon.equals("silent")?72:60)
+                    require(img!=null&&img.getWidth()==148&&img.getHeight()==60
                             &&img.getColorModel().hasAlpha(),"Unexpected mask dimensions "+path);
                 }
             }

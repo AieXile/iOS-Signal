@@ -1,0 +1,20 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- Separate bell halves keep the gaps beside the slash transparent on any background. -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M 7.63 4.58 C 7.96 4.32 8.35 4.08 8.82 3.87
+            C 9.31 2.55 10.4 1.88 11.8 1.88 C 13.2 1.88 14.29 2.55 14.78 3.87
+            C 17.08 4.97 17.91 6.78 18.14 9.51 L 18.28 11.35
+            C 18.4 12.95 18.81 13.58 20.05 14.94
+            C 20.84 15.8 21.07 16.65 20.84 17.81 Z
+            M 5.65 8.32 L 15.27 17.94 H 4.15
+            C 3.16 17.94 2.64 17.42 2.64 16.59
+            C 2.64 15.97 2.93 15.47 3.55 14.8
+            C 4.76 13.5 5.18 12.8 5.31 11.35 L 5.45 9.51
+            C 5.49 9.06 5.55 8.66 5.65 8.32 Z
+            M 8.67 19.32 H 14.93 C 14.69 21.05 13.45 22.06 11.8 22.06
+            C 10.15 22.06 8.91 21.05 8.67 19.32 Z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.62"
+        android:strokeLineCap="round" android:pathData="M 3.55 3.36 L 20.65 20.46" />
+</vector>

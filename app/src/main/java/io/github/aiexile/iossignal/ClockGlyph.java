@@ -4,12 +4,12 @@ import android.graphics.*;
 import android.graphics.drawable.Drawable;
 import io.github.aiexile.iossignal.Protocol.Symbol;
 
-/** The five status images use their original alpha masks. Other symbols use 24-unit paths. */
+/** Status symbols use alpha masks, a vector drawable or paths on a 24-unit grid. */
 final class ClockGlyph extends Drawable {
     private final Path path=new Path();
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private static final java.util.EnumMap<Symbol,Bitmap> masks=new java.util.EnumMap<>(Symbol.class);
-    private static ConstantState vibration;
+    private static final java.util.EnumMap<Symbol,ConstantState> vectors=new java.util.EnumMap<>(Symbol.class);
     private final Bitmap mask;
     private final RectF target=new RectF();
 
@@ -17,16 +17,19 @@ final class ClockGlyph extends Drawable {
     // rectangles omit the guide's transparent margins without changing aspect.
     static void load(android.content.res.Resources icons){
         if(!masks.isEmpty())return;
-        read(icons,Symbol.ARROW,R.raw.clock_location,42,1,58,58);
         read(icons,Symbol.MOON,R.raw.clock_moon,48,0,58,59);
         read(icons,Symbol.ALARM,R.raw.clock_alarm,47,1,53,58);
-        read(icons,Symbol.BELL,R.raw.clock_silent,42,1,64,70);
         read(icons,Symbol.HEADSET,R.raw.clock_headphones,45,0,58,59);
-        try{vibration=icons.getDrawable(R.drawable.clock_vibrate,null).getConstantState();}
-        catch(android.content.res.Resources.NotFoundException ignored){ModuleLog.error("振动图标",ignored);}
+        vector(icons,Symbol.BELL,R.drawable.clock_silent);
+        vector(icons,Symbol.VIBRATE,R.drawable.clock_vibrate);
+    }
+    private static void vector(android.content.res.Resources icons,Symbol symbol,int id){
+        try{vectors.put(symbol,icons.getDrawable(id,null).getConstantState());}
+        catch(android.content.res.Resources.NotFoundException ignored){ModuleLog.error(symbol.title+"图标",ignored);}
     }
     static Drawable badge(Symbol symbol){
-        if(symbol==Symbol.VIBRATE&&vibration!=null)return vibration.newDrawable().mutate();
+        ConstantState vector=vectors.get(symbol);
+        if(vector!=null)return vector.newDrawable().mutate();
         return new ClockGlyph(symbol);
     }
     private static void read(android.content.res.Resources icons,Symbol symbol,int id,int x,int y,int w,int h){
@@ -37,8 +40,8 @@ final class ClockGlyph extends Drawable {
     }
     static boolean available(Symbol symbol){
         return switch(symbol){
-            case ARROW,MOON,ALARM,BELL,HEADSET->masks.containsKey(symbol);
-            case VIBRATE->vibration!=null;
+            case MOON,ALARM,HEADSET->masks.containsKey(symbol);
+            case BELL,VIBRATE->vectors.get(symbol)!=null;
             default->true;
         };
     }
@@ -64,6 +67,21 @@ final class ClockGlyph extends Drawable {
         mask=masks.get(symbol);
         if(mask!=null)return;
         switch(symbol){
+            case ARROW->{
+                // The arrow spans 3/4 of the clock text size, just taller than the digits.
+                // Mirror both wings across the diagonal, including the small inside radius.
+                path.moveTo(18.85f,3.33f);
+                path.cubicTo(20.38f,2.6f,21.55f,3.77f,20.82f,5.3f);
+                path.lineTo(13.85f,20);
+                path.cubicTo(13.52f,20.7f,13.06f,21.05f,12.4f,21.05f);
+                path.cubicTo(11.52f,21.05f,11,20.43f,11,19.45f);
+                path.lineTo(11,14);
+                path.quadTo(11,13.15f,10.15f,13.15f);
+                path.lineTo(4.7f,13.15f);
+                path.cubicTo(3.72f,13.15f,3.1f,12.63f,3.1f,11.75f);
+                path.cubicTo(3.1f,11.09f,3.45f,10.63f,4.15f,10.3f);
+                path.close();
+            }
             case HEART->{
                 path.moveTo(12,21);path.cubicTo(10,20,2,14,2,9);
                 path.cubicTo(2,3,9,1,12,6.5f);path.cubicTo(15,1,22,3,22,9);

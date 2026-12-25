@@ -461,7 +461,477 @@ public class Check {
         Protection.alert=null;
         System.out.println("Startup fault streaks, manual restarts, isolated failures, notices and layout loop limits passed");
     }
+    private static Map<String,byte[]> archive(String history,List<String> apks,
+            DiagnosticArchive.Attachment extra,String expected)throws Exception{
+        ByteArrayOutputStream out=new ByteArrayOutputStream();
+        String status=DiagnosticArchive.export(out,"报告",history,apks,extra);
+        if(!status.contains(expected))throw new AssertionError(status);
+        Map<String,byte[]> files=new HashMap<>();
+        try(ZipInputStream zip=new ZipInputStream(new ByteArrayInputStream(out.toByteArray()))){
+            for(ZipEntry e;(e=zip.getNextEntry())!=null;)
+                if(files.put(e.getName(),zip.readAllBytes())!=null)throw new AssertionError("duplicate ZIP entry");
+        }
+        if(!Arrays.equals(files.get("report.txt"),"报告".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+            ||!files.containsKey("startup.txt")||!files.containsKey("lsposed.txt"))
+            throw new AssertionError("missing report or logs");
+        return files;
+    }
+    private static void diagnosticArchive()throws Exception{
+        String entry="SystemUI entry 5.0.35 / API 36";
+        String history="";
+        for(int i=1;i<=7;i++)history=new StartupLog(i,i,entry,true,0,"",false).merge(history);
+        if(history.lines().count()!=5||!history.startsWith("7\t")||history.contains("\n2\t"))
+            throw new AssertionError("startup retention");
+        StartupLog finished=new StartupLog(7,7,entry,true,12,"Ready · 跳过 测试",true);
+        history=finished.merge(history);
+        if(!finished.equals(StartupLog.parse(finished.encode()))||
+            !history.equals(new StartupLog(7,7,entry,true,0,"",false).merge(history))||
+            StartupLog.parse(finished.encode()+"\nother")!=null||StartupLog.parse("a".repeat(4096))!=null)
+            throw new AssertionError("invalid or reordered events");
+        var logs=archive(history,List.of(),null,"已导出诊断包");
+        if(logs.size()!=3||!new String(logs.get("lsposed.txt"),java.nio.charset.StandardCharsets.UTF_8).contains("Ready · 跳过 测试")
+            ||!new String(logs.get("startup.txt"),java.nio.charset.StandardCharsets.UTF_8).contains("未收到完成记录"))
+            throw new AssertionError("diagnostic ZIP");
+        String unsent=new StartupLog(8,8,entry,false,10,"初始化异常",false).merge("");
+        if(StartupLog.render(unsent,true).contains("初始化异常")||!StartupLog.render(unsent,false).contains("初始化异常")
+            ||!StartupLog.render("",true).contains("暂无启动记录"))throw new AssertionError("missing framework logs");
+        byte[] raw="raw log".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        File fixture=File.createTempFile("diagnostics-test-",".apk");
+        fixture.deleteOnExit();
+        byte[] apk={10,20,30};
+        java.nio.file.Files.write(fixture.toPath(),apk);
+        var full=archive("",List.of(fixture.getPath(),fixture.getPath()),()->new ByteArrayInputStream(raw),"已附原始日志");
+        if(full.size()!=6||!Arrays.equals(apk,full.get("SystemUI.apk"))||!Arrays.equals(apk,full.get("SystemUI-split-1.apk"))
+            ||!Arrays.equals(raw,full.get("lsposed-original.log")))throw new AssertionError("full ZIP");
+        byte[] packed={80,75,3,4,1,2};
+        if(!Arrays.equals(packed,archive("",List.of(),()->new ByteArrayInputStream(packed),"已附原始日志").get("lsposed-original.zip")))
+            throw new AssertionError("nested log ZIP");
+        var limit=archive("",List.of(),()->new ByteArrayInputStream(new byte[DiagnosticArchive.MAX_ATTACHMENT]),"已附原始日志");
+        if(limit.get("lsposed-original.log").length!=DiagnosticArchive.MAX_ATTACHMENT)throw new AssertionError("size limit");
+        for(DiagnosticArchive.Attachment bad:List.<DiagnosticArchive.Attachment>of(
+            ()->{throw new SecurityException();},InputStream::nullInputStream,
+            ()->new InputStream(){public int read()throws IOException{throw new IOException();}},
+            ()->new ByteArrayInputStream(new byte[DiagnosticArchive.MAX_ATTACHMENT+1]))){
+            if(archive(history,List.of(),bad,"已跳过").size()!=3)throw new AssertionError("partial log attached");
+        }
+        System.out.println("Startup retention, log mirrors, both ZIP formats and attachment fallback passed");
+    }
+    private static ReturnPolicy.Launch open(ReturnPolicy.Task from,ReturnPolicy.Task to,String source,long time){
+        return new ReturnPolicy.Launch(from.id(),from.pkg(),to,from.pkg(),source,true,false,false,false,time);
+    }
+    private static void returnRaces(){
+        var a=new ReturnPolicy.Task(1,"chat","微信");
+        var b=new ReturnPolicy.Task(2,"web","浏览器");
+        var c=new ReturnPolicy.Task(3,"shop","淘宝");
+        var home=new ReturnPolicy.Task(4,"com.android.launcher","桌面");
+        var live=Map.of(1,a.pkg(),2,b.pkg(),3,c.pkg());
+        var errors=new ArrayList<String>();
+        var rule=new ReturnPolicy();
+        rule.observe(a,live,0);
+        rule.enter(open(a,b,"",10));
+        rule.observe(b,live,40);
+        rule.enter(open(b,c,"",1030));
+        rule.dismiss(); // The old timer fires before the 48 ms task query.
+        rule.observe(c,live,1078);
+        rule.observe(c,live,1250);
+        if(rule.previous()!=b)errors.add("expiry lost next hop");
+
+        rule.clear();
+        rule.observe(a,live,1300);
+        rule.enter(open(a,b,"",1320));
+        rule.observe(b,live,1360);
+        rule.enter(open(b,c,"launcherRecentSwitch",1400));
+        rule.enter(open(c,b,"launcherRecentTask",1430));
+        rule.observe(b,live,1448);
+        if(rule.previous()!=null)errors.add("quick recents round trip kept old prompt");
+
+        rule.clear();
+        rule.enter(open(home,a,"launcherWorkspace",1500));
+        rule.enter(open(a,b,"",1530));
+        rule.observe(b,live,1548);
+        if(rule.previous()!=a)errors.add("two confirmed enters before first sample");
+
+        rule.clear();
+        rule.observe(a,live,1600);
+        rule.enter(open(a,b,"",1610));
+        rule.observe(b,live,1658);
+        rule.enter(open(b,c,"",1670));
+        rule.observe(c,live,1718);
+        rule.beginReturn(1800);
+        rule.enter(open(c,b,"",1810));
+        rule.enter(open(b,a,"launcherRecentSwitch",1820));
+        rule.enter(open(a,b,"launcherRecentTask",1830));
+        rule.observe(b,live,1848);
+        if(rule.previous()!=null)errors.add("interrupted return confirmed the wrong transition");
+
+        rule.clear();
+        rule.observe(a,live,2000);
+        rule.enter(open(a,b,"",2020));
+        rule.observe(b,live,2068);
+        rule.observe(c,live,2100); // Two task samples, neither has a launch callback.
+        rule.observe(b,live,2150);
+        if(rule.previous()!=null)errors.add("unclassified round trip revived old prompt");
+        if(!errors.isEmpty())throw new AssertionError(errors);
+    }
+    private static void returnDepthAndReuse(){
+        var rule=new ReturnPolicy();
+        var live=new HashMap<Integer,String>();
+        var apps=new ReturnPolicy.Task[11];
+        for(int i=0;i<apps.length;i++){
+            apps[i]=new ReturnPolicy.Task(i,"app."+i,"App "+i);
+            live.put(i,apps[i].pkg());
+        }
+        rule.observe(apps[0],live,0);
+        for(int i=1;i<apps.length;i++){
+            rule.enter(open(apps[i-1],apps[i],"",100*i));
+            rule.observe(apps[i],live,100*i+50);
+        }
+        for(int i=9;i>=2;i--){
+            if(rule.previous()!=apps[i])throw new AssertionError("Return depth at "+i);
+            long time=3000-100*i;
+            rule.beginReturn(time);
+            rule.observe(apps[i],live,time+20);
+            // A delayed enter callback for the confirmed restore must not create a reverse link.
+            rule.enter(open(apps[i+1],apps[i],"",time+25));
+            rule.observe(apps[i],live,time+50);
+        }
+        if(rule.previous()!=null)throw new AssertionError("Exceeded 8 hops");
+
+        var deliveries=new ReturnPolicy.Deliveries();
+        int step=0;
+        for(int id:new int[]{0,8,0,9}){
+            long time=4000+100*step++;
+            boolean entered=deliveries.accept(id);
+            boolean expected=step!=3;
+            if(entered!=expected)throw new AssertionError("Repeated delivery was not suppressed");
+            rule.enter(new ReturnPolicy.Launch(2,apps[2].pkg(),apps[3],apps[2].pkg(),"",false,
+                entered,false,false,time));
+            rule.observe(apps[3],live,time+20);
+            if((rule.previous()!=null)!=entered)throw new AssertionError("Replayed warm link");
+            rule.enter(open(apps[3],apps[2],"launcherRecentSwitch",time+40));
+            rule.observe(apps[2],live,time+90);
+        }
+        if(deliveries.accept(8)||!deliveries.accept(10))throw new AssertionError("Delivery identity");
+        deliveries.reset();
+        if(!deliveries.accept(8))throw new AssertionError("Delivery reset");
+        var wrong=new ReturnPolicy.Launch(2,apps[2].pkg(),apps[3],"other","",false,true,false,false,4400);
+        if(wrong.scene(apps[2],false)!=ReturnPolicy.Scene.NONE)throw new AssertionError("Wrong referrer");
+        rule.clicked(apps[3].pkg(),4395,true);
+        rule.enter(new ReturnPolicy.Launch(2,apps[2].pkg(),apps[3],null,"",false,false,false,false,6400));
+        rule.observe(apps[3],live,6420);
+        if(rule.previous()!=null)throw new AssertionError("Expired notification click");
+        rule.enter(open(apps[3],apps[4],"",6500));
+        rule.observe(apps[4],live,6510);
+        rule.enter(open(apps[4],apps[5],"",6520));
+        rule.observe(apps[5],live,6530);
+        rule.configure(apps[3].pkg(),"",true,true);
+        if(rule.previous()!=apps[4])throw new AssertionError("Live block removed newer hops");
+        rule.beginReturn(6540);
+        rule.observe(apps[4],live,6580);
+        if(rule.previous()!=null)throw new AssertionError("Blocked older hop resurfaced");
+    }
+    private static void returnNotification(){
+        var source=new ReturnPolicy.Task(8756,"source","原应用");
+        var qq=new ReturnPolicy.Task(9013,"com.tencent.mobileqq","QQ");
+        var live=Map.of(source.id(),source.pkg(),qq.id(),qq.pkg());
+        var page=new ReturnPolicy.Page(101,1,false,false,false);
+        var pages=Map.of(source.id(),page,qq.id(),page);
+        String key="0|com.tencent.mobileqq|42|example|10123";
+        String target=ReturnPolicy.notificationPackage(key,0);
+        if(!qq.pkg().equals(target)||ReturnPolicy.notificationPackage(key,10)!=null
+                ||ReturnPolicy.notificationPackage("0||42",0)!=null
+                ||ReturnPolicy.notificationPackage(null,0)!=null
+                ||ReturnPolicy.notificationPackage("0|bad",0)!=null)
+            throw new AssertionError("Notification key or user");
+        // Existing QQ task, MAIN with no additional activity. The notification click
+        // was reported 4-9 ms after the task moved to front on the device.
+        for(int offset:new int[]{9,4,-30,90}){
+            var rule=new ReturnPolicy();
+            rule.observe(source,live,pages,0);
+            if(offset<0)rule.clicked(target,100+offset,false);
+            rule.enter(new ReturnPolicy.Launch(source.id(),source.pkg(),qq,qq.pkg(),"",false,false,false,false,100));
+            if(offset>48)rule.observe(qq,live,pages,148);
+            if(offset>=0)rule.clicked(target,100+offset,true);
+            rule.observe(qq,live,pages,198);
+            rule.observe(qq,live,pages,400);
+            if(rule.previous()!=source)throw new AssertionError("Reused QQ notification task, offset "+offset);
+            rule.beginReturn(450);
+            rule.observe(source,live,pages,510);
+            if(rule.previous()!=null)throw new AssertionError("Notification reversed");
+        }
+        // NotificationClickNotifier also reports banners that never visited the row handler.
+        for(int mode=0;mode<7;mode++){
+            var rule=new ReturnPolicy();
+            rule.configure("","",true,mode!=1);
+            rule.observe(source,live,pages,0);
+            if(mode==0)rule.recents(10);
+            rule.clicked(mode==2?"other":target,100,true);
+            if(mode==3)rule.recents(110);
+            if(mode==4)rule.clear();
+            if(mode==5)rule.enter(open(source,qq,"launcherRecentSwitch",120));
+            if(mode<2)rule.enter(new ReturnPolicy.Launch(source.id(),source.pkg(),qq,"old",
+                "launcherWorkspace",false,false,false,true,95));
+            rule.observe(qq,live,pages,148);
+            rule.observe(qq,live,pages,350);
+            if((rule.previous()==source)!=(mode==0||mode==6))
+                throw new AssertionError("Notification fallback or veto, case "+mode);
+            if(mode==6){
+                rule.configure("","",true,false);
+                if(rule.previous()!=null)throw new AssertionError("Notification opt-out was ignored");
+            }
+        }
+        System.out.println("Previous task notification banner, shade, delayed click, reuse and opt-out passed");
+    }
+    private static void returnCloudLink(){
+        // QQBrowserActivity -> Metis -> AppLinkActivity (VIEW, 0x10800000) ->
+        // MainActivity -> FeedDetailActivityV8. The entry may finish within 28 ms.
+        var qq=new ReturnPolicy.Task(9013,"com.tencent.mobileqq","QQ");
+        var other=new ReturnPolicy.Task(8983,"com.coolapk.market","酷安");
+        var post=new ReturnPolicy.Task(9068,other.pkg(),"酷安");
+        var live=Map.of(qq.id(),qq.pkg(),other.id(),other.pkg(),post.id(),post.pkg());
+        var before=Map.of(qq.id(),new ReturnPolicy.Page(101,2,false,false,false),
+            other.id(),new ReturnPolicy.Page(102,2,false,false,false));
+        var pages=new HashMap<>(before);
+        pages.put(post.id(),new ReturnPolicy.Page(103,2,true,false,false));
+        for(int i=0;i<5;i++){
+            var rule=new ReturnPolicy();
+            rule.configure("","",true,false);
+            rule.observe(qq,Map.of(qq.id(),qq.pkg(),other.id(),other.pkg()),before,0);
+            if(i==0)rule.enter(new ReturnPolicy.Launch(qq.id(),qq.pkg(),post,"com.oplus.metis","",true,true,false,false,14));
+            if(i==1)rule.enter(new ReturnPolicy.Launch(-1,null,post,"com.oplus.metis","localnotification",true,true,false,false,14));
+            if(i==2)rule.enter(new ReturnPolicy.Launch(qq.id(),qq.pkg(),post,post.pkg(),"",true,false,false,false,45));
+            if(i==3)rule.created(post.id(),5);
+            rule.observe(post,live,pages,48);
+            rule.observe(post,live,pages,245);
+            if(rule.previous()!=qq||!ReturnPolicy.valid(post,qq,post,live))
+                throw new AssertionError("QQ via Fluid Cloud, case "+i);
+            rule.beginReturn(300);
+            rule.observe(qq,live,pages,350);
+            if(rule.previous()!=null)throw new AssertionError("Returned to wrong Coolapk task");
+            var reopened=new HashMap<>(pages);
+            reopened.put(post.id(),new ReturnPolicy.Page(103,4,true,false,false));
+            rule.observe(post,live,reopened,450);
+            rule.observe(post,live,reopened,650);
+            if(rule.previous()!=qq)throw new AssertionError("Same Coolapk task, second link");
+            rule.beginReturn(700);
+            rule.observe(qq,live,reopened,750);
+            rule.enter(new ReturnPolicy.Launch(qq.id(),qq.pkg(),post,"com.oplus.metis","",false,false,false,false,800));
+            rule.observe(post,live,reopened,848);
+            rule.observe(post,live,reopened,1050);
+            if(rule.previous()!=null)throw new AssertionError("Stale Metis caller on plain switch");
+        }
+        System.out.println("Previous task QQ -> Fluid Cloud -> Coolapk, first and repeated links passed");
+    }
+    private static void returnLinkFallback(){
+        var rule=new ReturnPolicy();
+        var a=new ReturnPolicy.Task(1,"one","聊天");
+        var b=new ReturnPolicy.Task(2,"two","浏览器");
+        var c=new ReturnPolicy.Task(3,"three","购物");
+        var all=Map.of(1,a.pkg(),2,b.pkg(),3,c.pkg());
+        var home=new ReturnPolicy.Page(100,1,false,false,false);
+        var web=new ReturnPolicy.Page(101,2,false,false,false);
+        var entry=new ReturnPolicy.Page(102,3,true,false,false);
+        var initial=Map.of(1,home,2,web,3,home);
+        var after=Map.of(1,home,2,entry,3,home);
+        // VIEW entry creates the real page and finishes before the first 48 ms sample.
+        // Oplus may omit the event entirely or report the target app as its own caller.
+        for(int i=0;i<3;i++){
+            rule.clear();
+            rule.observe(a,all,initial,0);
+            if(i==1)rule.enter(new ReturnPolicy.Launch(1,a.pkg(),b,b.pkg(),"",true,false,false,false,25));
+            if(i==2)rule.enter(new ReturnPolicy.Launch(-1,null,b,null,"",false,false,false,false,25));
+            rule.observe(b,all,after,48);
+            rule.observe(b,all,after,240);
+            if(rule.previous()!=a)throw new AssertionError("Missing return after a redirected link "+i);
+            rule.opened(c.id(),300);
+            rule.observe(c,all,after,348);
+            rule.observe(c,all,after,540);
+            if(rule.previous()!=b)throw new AssertionError("No callback on second hop");
+            rule.beginReturn(550);
+            rule.observe(b,all,after,610);
+            if(rule.previous()!=a)throw new AssertionError("Lost fallback chain");
+        }
+        rule.clear();
+        rule.observe(a,all,initial,700);
+        rule.created(2,720);
+        rule.observe(b,all,initial,748);
+        rule.observe(b,all,initial,920);
+        if(rule.previous()!=a)throw new AssertionError("Task-created callback ignored");
+        rule.clear();
+        rule.observe(a,all,initial,1000);
+        rule.enter(new ReturnPolicy.Launch(1,a.pkg(),b,"resolver","",true,true,false,false,1010));
+        rule.observe(b,all,initial,1060);
+        if(rule.previous()!=a)throw new AssertionError("Forwarded VIEW entry");
+        // The persisted base action alone is never evidence of a fresh launch.
+        for(int i=0;i<5;i++){
+            rule.clear();
+            rule.observe(a,all,i==0?after:initial,1200);
+            if(i==1){rule.opened(2,1210);rule.recents(1215);}
+            if(i==2){rule.created(2,1210);rule.enter(open(a,b,"launcherRecentTask",1220));}
+            if(i==3)rule.enter(new ReturnPolicy.Launch(1,a.pkg(),b,a.pkg(),"",true,true,false,true,1220));
+            if(i==4){rule.configure("","",true,false);rule.clicked(b.pkg(),1220,false);}
+            rule.observe(b,all,after,1260);
+            rule.observe(b,all,after,1460);
+            if(rule.previous()!=null)throw new AssertionError("Switch or disabled notice leaked through "+i);
+        }
+        rule.clear();
+        rule.configure("","",false,true);
+        rule.observe(a,all,initial,1600);
+        var settings=Map.of(1,home,2,new ReturnPolicy.Page(111,4,false,true,false),3,home);
+        rule.observe(b,all,settings,1650);
+        rule.observe(b,all,settings,1860);
+        if(rule.previous()!=null)throw new AssertionError("Settings fallback bypassed opt-out");
+        rule.clicked(c.pkg(),1900,false);
+        rule.observe(c,all,settings,1940);
+        rule.observe(c,all,settings,2150);
+        if(rule.previous()!=b)throw new AssertionError("Notification missing without Oplus");
+        System.out.println("Previous task fallback without Oplus, redirects, reused tasks and veto checks passed");
+    }
+    private static void statusReturn(){
+        // PLZ110 at 560 dpi: the ROM starts the clock frame at x=77, although
+        // the rounded screen permits placing the return arrow much farther left.
+        int safe=ReturnPolicy.cornerEdge(160,160,160,100)+7;
+        if(safe!=19||ReturnPolicy.cornerEdge(160,160,160,0)!=160
+                ||ReturnPolicy.cornerEdge(160,160,160,165)!=0||ReturnPolicy.cornerEdge(0,0,0,70)!=0)
+            throw new AssertionError("Rounded edge");
+        for(int width:new int[]{0,34,58,90,260}){
+            int end=ReturnPolicy.overlap(safe-77,width);
+            if(end!=Math.max(0,19+width-77)||ReturnPolicy.clockLeft(10,end,0)!=Math.max(10,end))
+                throw new AssertionError("Prompt outside clock frame");
+        }
+        if(ReturnPolicy.overlap(24,0)!=0||ReturnPolicy.overlap(24,80)!=104
+                ||ReturnPolicy.promptWidth(320,190,-58,16)!=172)
+            throw new AssertionError("Prompt fit and reset");
+        // Reuse spare clock padding, including when a coloured capsule is active.
+        for(int normal:new int[]{0,10,42,105})for(int capsule:new int[]{0,19}){
+            int previous=Math.max(normal,capsule);
+            for(int end=0;end<=160;end++){
+                int left=ReturnPolicy.clockLeft(normal,end,capsule);
+                if(left<normal||left<end+capsule||left-previous<0||left-previous>1
+                        ||left!=normal&&left!=end+capsule)throw new AssertionError("Clock margin doubled");
+                previous=left;
+            }
+            if(ReturnPolicy.clockLeft(normal,0,capsule)!=Math.max(normal,capsule))
+                throw new AssertionError("Clock did not return to its own inset");
+        }
+        if(ReturnPolicy.clockLeft(105,80,0)!=105||ReturnPolicy.clockLeft(105,120,0)!=120
+                ||ReturnPolicy.promptWidth(320,190,20,16)!=94||ReturnPolicy.promptWidth(100,190,0,0)!=0
+                ||ReturnPolicy.Option.LEFT.initial!=0||ReturnPolicy.Option.LEFT.limit(999)!=300)
+            throw new AssertionError("Independent prompt position");
+        var rule=new ReturnPolicy();
+        var a=new ReturnPolicy.Task(1,"one","浏览器");
+        var b=new ReturnPolicy.Task(2,"two","微信");
+        var both=Map.of(1,"one",2,"two");
+        var c=new ReturnPolicy.Task(3,"shop","淘宝");
+        var settings=new ReturnPolicy.Task(4,"com.android.settings","设置");
+        var all=Map.of(1,"one",2,"two",3,"shop",4,settings.pkg());
+        rule.configure("","浏览器=网页\none=Web\ntwo=聊天",true,true);
+        rule.observe(a,both,0);
+        if(rule.observe(b,both,15))throw new AssertionError("Early task sample");
+        rule.enter(open(a,b,"",20));
+        rule.observe(b,both,35);
+        rule.observe(b,both,50);
+        if(rule.previous()!=a||!rule.label(a).equals("Web")||!ReturnPolicy.valid(b,a,b,both)
+                ||ReturnPolicy.valid(b,a,a,both)||ReturnPolicy.valid(b,a,b,Map.of(1,"other")))
+            throw new AssertionError("Wrong return task");
+        rule.dismiss();
+        rule.observe(b,both,60);
+        if(rule.previous()!=null)throw new AssertionError("Timeout reappeared");
+        rule.enter(open(b,a,"",75));
+        rule.observe(a,both,90);
+        rule.observe(a,Map.of(1,"one"),100);
+        if(rule.previous()!=null)throw new AssertionError("Removed task");
+        rule.observe(null,Map.of(),120);
+        rule.observe(b,both,140);
+        if(rule.previous()!=null)throw new AssertionError("Home / lock reset");
+        var shared=new ReturnPolicy.Task(2,"one","浏览器");
+        rule.enter(open(b,shared,"",150));
+        rule.observe(shared,Map.of(2,"one"),160);
+        if(rule.previous()!=null)throw new AssertionError("Shared task");
+        rule.configure("微信","",true,true);
+        rule.observe(b,both,180);
+        rule.enter(open(b,a,"",185));
+        rule.observe(a,both,190);
+        if(rule.previous()!=null)throw new AssertionError("Blocked app");
+        rule.configure("one","",true,true);
+        if(rule.current()!=null)throw new AssertionError("Live exclusion");
+        rule.configure("","",true,true);
+        rule.observe(b,all,200);
+        rule.enter(open(b,a,"",205));
+        rule.enter(open(a,c,"",220));
+        rule.observe(c,all,250);
+        if(rule.previous()!=a)throw new AssertionError("Coalesced chain");
+        rule.beginReturn(300);
+        if(rule.previous()!=null||rule.observe(c,all,320))throw new AssertionError("Double tap / early restore");
+        rule.enter(open(c,a,"",330));
+        rule.observe(a,all,340);
+        if(rule.previous()!=b)throw new AssertionError("Second hop");
+        rule.beginReturn(400);
+        rule.observe(b,all,410);
+        if(rule.previous()!=null)throw new AssertionError("Reverse loop");
+        for(String source:List.of("launcherRecentTask","launcherRecentSwitch","launcherWorkspace")){
+            rule.clicked(a.pkg(),420,false);
+            rule.enter(open(b,a,source,430));
+            rule.observe(a,all,440);
+            if(rule.previous()!=null)throw new AssertionError(source);
+            rule.clear();rule.observe(b,all,450);
+        }
+        rule.enter(new ReturnPolicy.Launch(2,"two",a,"two","",false,false,false,false,460));
+        rule.observe(a,all,475);
+        if(rule.previous()!=null)throw new AssertionError("Stale original caller");
+        rule.enter(new ReturnPolicy.Launch(1,"one",b,"one","",false,true,false,false,490));
+        rule.observe(b,all,510);
+        if(rule.previous()!=a)throw new AssertionError("Warm link");
+        rule.enter(open(b,settings,"",520));
+        rule.observe(settings,all,540);
+        if(rule.previous()!=b)throw new AssertionError("Settings");
+        rule.configure("","",false,false);
+        if(rule.previous()!=null)throw new AssertionError("Settings disabled live");
+        rule.enter(open(settings,b,"opushnotification",560));
+        rule.observe(b,all,575);
+        if(rule.previous()!=null)throw new AssertionError("Notification opt-out");
+        rule.enter(open(b,settings,"",580));
+        rule.observe(settings,all,595);
+        if(rule.previous()!=null)throw new AssertionError("Settings opt-out");
+        rule.configure("","",true,true);
+        rule.enter(new ReturnPolicy.Launch(4,settings.pkg(),c,null,"localnotification",false,false,false,false,600));
+        rule.observe(c,all,615);
+        if(rule.previous()!=settings)throw new AssertionError("Notification source");
+        rule.clicked(a.pkg(),620,false);
+        rule.enter(new ReturnPolicy.Launch(3,"shop",a,null,"",false,false,false,false,630));
+        rule.observe(a,all,640);
+        if(rule.previous()!=c)throw new AssertionError("Notification click");
+        rule.beginReturn(650);
+        rule.observe(a,all,1200);
+        if(rule.previous()!=null)throw new AssertionError("Failed restore");
+        rule.enter(open(a,b,"",1220));
+        rule.observe(b,all,1240);
+        rule.enter(open(b,c,"",1250));
+        rule.observe(c,all,1270);
+        rule.observe(c,Map.of(1,"one",2,"other",3,"shop"),1280);
+        if(rule.previous()!=null)throw new AssertionError("Reused intermediate id");
+        rule.observe(b,all,1300);
+        if(!rule.observe(b,all,1500)||rule.previous()!=null)throw new AssertionError("Unknown switch");
+        if(!ReturnPolicy.clean(" \u202eA\nB\t").equals("AB"))throw new AssertionError("Unsafe label");
+        var tap=new ReturnPolicy.Tap();
+        tap.down(20,10,0);
+        if(!tap.up(22,11,8,100,500)||tap.up(22,11,8,120,500))throw new AssertionError("Single tap");
+        tap.down(20,10,0);tap.move(20,19,8);
+        if(tap.up(20,10,8,80,500))throw new AssertionError("Shade drag returned");
+        tap.down(20,10,0);tap.cancel();
+        if(tap.up(20,10,8,80,500))throw new AssertionError("Cancel returned");
+        tap.down(20,10,0);
+        if(tap.up(20,10,8,500,500))throw new AssertionError("Long press returned");
+        System.out.println("Previous task, chain, scenes, aliases, exclusion, reset, expiry and gesture checks passed");
+    }
     public static void main(String[] args)throws Exception{
+        returnRaces();
+        returnDepthAndReuse();
+        returnNotification();
+        returnCloudLink();
+        returnLinkFallback();
+        statusReturn();
+        diagnosticArchive();
         protection();
         if(Protocol.handleLength(Protocol.LENGTH_DEFAULT)!=92||Protocol.handleBottom(Protocol.BOTTOM_DEFAULT)!=22
                 ||Protocol.handleLength(Integer.MIN_VALUE)!=40||Protocol.handleLength(Integer.MAX_VALUE)!=200
@@ -561,6 +1031,12 @@ public class Check {
         boolean images=!text.contains("/OplusStatusBarMobileViewBinder$Os17Binding; extends");
         if(!images)compose(text);
         String[][] common={
+            {"/shared/system/TaskStackChangeListeners; extends","getInstance()Lcom/android/systemui/shared/system/TaskStackChangeListeners;"},
+            {"/shared/system/TaskStackChangeListeners; extends","registerTaskStackListener(Lcom/android/systemui/shared/system/TaskStackChangeListener;)V"},
+            {"/shared/system/TaskStackChangeListeners; extends","unregisterTaskStackListener(Lcom/android/systemui/shared/system/TaskStackChangeListener;)V"},
+            {"/shared/system/TaskStackChangeListener; extends","onTaskStackChanged()V"},
+            {"/shared/system/TaskStackChangeListener; extends","onTaskMovedToFront(Landroid/app/ActivityManager$RunningTaskInfo;)V"},
+            {"/statusbar/window/StatusBarWindowView; extends","dispatchTouchEvent(Landroid/view/MotionEvent;)Z"},
             {"/navigationbar/views/NavigationBar; extends","getBarLayoutParamsForRotation(ILandroid/view/WindowMetrics;)Landroid/view/WindowManager$LayoutParams;"},
             {"/navigationbar/views/NavigationBar; extends","repositionNavigationBar(I)V"},
             {"/gesture/sidegesture/OplusNavigationHandle; extends","onAttachedToWindow()V"},

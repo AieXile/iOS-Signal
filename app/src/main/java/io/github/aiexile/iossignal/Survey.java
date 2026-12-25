@@ -40,20 +40,10 @@ final class Survey {
             return String.format(Locale.ROOT,"约 %.1f MB",bytes/1048576.0);
         }catch(Exception e){ModuleLog.error("APK 大小",e);return "容量未知";}
     }
-    static void archive(Context ctx,String report,OutputStream stream)throws Exception{
-        try(ZipOutputStream zip=new ZipOutputStream(stream)){
-            zip.setLevel(1);
-            zip.putNextEntry(new ZipEntry("report.txt"));zip.write(report.getBytes(StandardCharsets.UTF_8));zip.closeEntry();
-            int index=0;
-            for(String path:paths(ctx)){
-                try(FileInputStream in=new FileInputStream(path)){
-                    zip.putNextEntry(new ZipEntry(index==0?"SystemUI.apk":"SystemUI-split-"+index+".apk"));
-                    byte[] buffer=new byte[65536];
-                    for(int n;(n=in.read(buffer))!=-1;)zip.write(buffer,0,n);
-                    zip.closeEntry();index++;
-                }
-            }
-        }
+    static String archive(Context ctx,String report,OutputStream stream,boolean full,
+                          DiagnosticArchive.Attachment attachment)throws Exception{
+        return DiagnosticArchive.export(stream,report,StartupReceiver.history(ctx),
+            full?paths(ctx):Collections.emptyList(),attachment);
     }
     private static String collect(Context ctx)throws Exception{
         StringBuilder log=new StringBuilder("系统界面静态扫描 · com.android.systemui\n");
@@ -114,6 +104,9 @@ final class Survey {
         }
         String type(int n){return str(u(types+n*4));}
         int rank(String name){
+            if(name.endsWith("/systemui/shared/system/TaskStackChangeListeners;")
+                    ||name.endsWith("/systemui/shared/system/TaskStackChangeListener;")
+                    ||name.endsWith("/systemui/statusbar/window/StatusBarWindowView;"))return 0;
             if(name.endsWith("/navigationbar/views/NavigationBar;")
                     ||name.endsWith("/gesture/sidegesture/OplusNavigationHandle;"))return 0;
             if(name.endsWith("/OplusHomeStatusBarViewModelImpl$isClockVisibleWithSeedling$1;")
@@ -182,6 +175,9 @@ final class Survey {
                     ||k.equals("calculatesecondtextmaxwidth")||k.equals("setfonttypeface")||k.equals("onhiddenchanged")||k.equals("ishidden")
                     ||k.equals("calculateminutestextwidth")||k.equals("reloaddimens")||k.equals("onconfigurationchanged")
                     ||k.equals("getbarlayoutparamsforrotation")||k.equals("repositionnavigationbar")
+                    ||k.equals("dispatchtouchevent")&&keys.get(h(m)).endsWith("/StatusBarWindowView;")
+                    ||(k.equals("getinstance")||k.endsWith("registertaskstacklistener")||k.equals("ontaskstackchanged")
+                        ||k.equals("ontaskmovedtofront")||k.equals("ontaskremoved"))&&keys.get(h(m)).contains("/TaskStackChangeListener")
                     ||k.equals("onattachedtowindow")&&keys.get(h(m)).endsWith("/OplusNavigationHandle;")
                     ||k.equals("onfinishinflate")||k.equals("bindrealview")||k.equals("getmview")||k.equals("updateminwidth")
                     ||clockMotion||k.equals("reloadstatclockdimens")||k.equals("refreshwidth")

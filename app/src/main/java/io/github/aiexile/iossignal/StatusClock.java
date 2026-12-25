@@ -27,6 +27,7 @@ final class StatusClock {
     private Resources measuring;
     private int capsuleColor;
     private boolean canDrawCapsule;
+    StatusReturn back;
     private final Paint fill=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint digits=new Paint(Paint.ANTI_ALIAS_FLAG);
     void capsule(int color){
@@ -35,6 +36,7 @@ final class StatusClock {
         for(TextView clock:clocks.keySet())if(clock!=null&&supportsBadge(clock)){
             apply(clock);clock.invalidate();
         }
+        if(back!=null)back.queueFit();
     }
     int inset(TextView clock){
         return !CLOCK.paused()&&canDrawCapsule&&capsuleColor!=0&&supportsBadge(clock)&&clock.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR
@@ -173,7 +175,7 @@ final class StatusClock {
             TextView clock=(TextView)chain.getThisObject();
             if(Looper.myLooper()!=Looper.getMainLooper())return chain.proceed();
             if(CLOCK.paused())return chain.proceed();
-            if(measure&&(tuning.customClock()||hasBadge(clock)||inset(clock)>0))apply(clock);
+            if(measure&&(tuning.customClock()||hasBadge(clock)||inset(clock)>0||back!=null&&back.owns(clock)))apply(clock);
             if(tuning.get(SIZE)==0)return chain.proceed();
             Resources previous=measuring;
             try{
@@ -223,6 +225,22 @@ final class StatusClock {
         catch(RuntimeException e){diagnostics.error("监听",e);}
         // Let the StatClock subclass finish setting its own defaults first.
         clock.post(()->apply(clock));
+        if(!qs)clock.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+            public void onViewAttachedToWindow(View v){if(back!=null)back.attach(clock);}
+            public void onViewDetachedFromWindow(View v){if(back!=null&&back.owns(clock))back.detach();}
+        });
+    }
+    void bindReturn(StatusReturn control){
+        if(status==null)throw new IllegalStateException("StatClock");
+        back=control;
+        for(TextView clock:clocks.keySet())if(clock!=null)control.attach(clock);
+    }
+    void returnWidth(TextView clock,int width){
+        Original saved=clocks.get(clock);
+        if(saved==null||saved.returnWidth==width)return;
+        saved.returnWidth=width;
+        saved.moving=true;
+        try{apply(clock);}finally{saved.moving=false;}
     }
     void refresh(){for(TextView clock:clocks.keySet())if(clock!=null)apply(clock);}
     boolean supportsBadge(TextView clock){
@@ -238,6 +256,7 @@ final class StatusClock {
         saved.badgeChanges.changed(Protection.Feature.BADGE);
         saved.badgeWidth=width;
         apply(clock);
+        if(back!=null&&back.owns(clock))back.queueFit();
         // The left side can already be measured when the right row changes.
         clock.post(clock::requestLayout);
     }
@@ -251,7 +270,8 @@ final class StatusClock {
         // Keep its text, minute measurement and padding on the same system dimensions.
         final boolean systemDimensions;
         Original(boolean systemDimensions){this.systemDimensions=systemDimensions;}
-        int originalEnd,appliedEnd,badgeWidth;
+        int originalEnd,appliedEnd,badgeWidth,returnWidth;
+        boolean moving;
         int id;
         long lastDraw;
         boolean endChanged;
@@ -309,7 +329,7 @@ final class StatusClock {
             clock.post(()->{
                 for(TextView time:new java.util.ArrayList<>(clocks.keySet()))if(time!=null)try{
                     Original saved=clocks.get(time);
-                    if(saved!=null)saved.badgeWidth=0;
+                    if(saved!=null){saved.badgeWidth=0;saved.returnWidth=0;}
                     applyStyle(time);
                 }
                 catch(RuntimeException|LinkageError e){ModuleLog.error("恢复时钟",e);}
@@ -348,7 +368,10 @@ final class StatusClock {
                 saved.size=0;
             }
             int pad=inset(clock);
-            int l=saved.edge(0,clock.getPaddingLeft(),tuning.get(LEFT),d,pad);
+            int normal=saved.edge(0,clock.getPaddingLeft(),tuning.get(LEFT),d,pad);
+            int l=ReturnPolicy.clockLeft(normal,saved.returnWidth,pad);
+            // Keep the original system inset until the final animation frame restores it.
+            if(saved.returnWidth!=0)saved.changed[0]=true;
             int t=saved.edge(1,clock.getPaddingTop(),tuning.get(TOP),d);
             int r=saved.edge(2,clock.getPaddingRight(),tuning.get(RIGHT),d,saved.badgeWidth==0?pad:0);
             int b=saved.edge(3,clock.getPaddingBottom(),tuning.get(BOTTOM),d);
@@ -364,7 +387,7 @@ final class StatusClock {
             }
         }
         if(changed||oldSize!=clock.getTextSize()){
-            if(!CLOCK.paused())saved.changes.changed(CLOCK);
+            if(!CLOCK.paused()&&!saved.moving)saved.changes.changed(CLOCK);
             if(colorClock&&width!=null)try{width.invoke(clock);}catch(ReflectiveOperationException ignored){ModuleLog.error("时钟宽度",ignored);}
             clock.requestLayout();
             clock.invalidate();

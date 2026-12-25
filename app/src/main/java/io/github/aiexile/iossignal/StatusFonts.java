@@ -13,6 +13,7 @@ import static io.github.aiexile.iossignal.Protocol.AppleFont;
 /** Shared by the views in one process. Keep only the last instance of each variable font. */
 final class StatusFonts {
     private final Entry network=new Entry(R.font.network_marks), digits=new Entry(R.font.battery_digits);
+    private final Entry latin=new Entry(R.font.return_latin);
     private Resources resources;
     private final Supplier<ApplicationInfo> module;
 
@@ -30,7 +31,13 @@ final class StatusFonts {
 
     Typeface face(View host,AppleFont which,int weight){
         if(weight==0)return null;
-        Entry entry=which==AppleFont.RAT?network:digits;
+        return load(host,which==AppleFont.RAT?network:digits,which.name(),weight);
+    }
+    Typeface returnFace(View host,int weight,boolean apple){
+        Typeface face=apple?load(host,latin,"RETURN",weight):null;
+        return face!=null?face:Typeface.create(Typeface.SANS_SERIF,weight,false);
+    }
+    private Typeface load(View host,Entry entry,String which,int weight){
         if(entry.weight!=weight){
             try{
                 if(entry.base==null)entry.base=new Font.Builder(resources(host),entry.id).build();
