@@ -680,6 +680,34 @@ public class Check {
                 if(rule.previous()!=null)throw new AssertionError("Notification opt-out was ignored");
             }
         }
+        // ColorOS can identify the notification even when the exit activity has gone away.
+        for(String kind:List.of("localnotification","opushnotification")){
+            for(boolean enabled:new boolean[]{true,false})for(boolean fresh:new boolean[]{true,false}){
+                var rule=new ReturnPolicy();
+                rule.configure("","",true,enabled);
+                rule.observe(source,live,fresh?Map.of(source.id(),page):pages,0);
+                if(fresh)rule.created(qq.id(),85);
+                rule.enter(new ReturnPolicy.Launch(-1,null,qq,qq.pkg(),kind,fresh,false,false,false,100));
+                rule.observe(qq,live,pages,150);
+                rule.observe(qq,live,pages,350);
+                if(rule.previous()!=(enabled?source:null))
+                    throw new AssertionError("Missing exit for "+kind+", fresh="+fresh+", enabled="+enabled);
+            }
+        }
+        // The row click precedes a VIEW launch. Confirmation arrives after the first sample.
+        for(boolean resolver:new boolean[]{false,true}){
+            var rule=new ReturnPolicy();
+            rule.configure("","",true,false);
+            rule.observe(source,live,pages,0);
+            rule.clicked(target,70,false);
+            rule.enter(new ReturnPolicy.Launch(resolver?99:source.id(),resolver?"android":source.pkg(),
+                qq,qq.pkg(),"",true,true,false,false,100));
+            rule.observe(qq,live,pages,150);
+            if(rule.previous()!=null)throw new AssertionError("VIEW bypassed notification opt-out");
+            rule.clicked(target,180,true);
+            rule.observe(qq,live,pages,350);
+            if(rule.previous()!=null)throw new AssertionError("Delayed confirmation revived disabled prompt");
+        }
         System.out.println("Previous task notification banner, shade, delayed click, reuse and opt-out passed");
     }
     private static void returnCloudLink(){
@@ -785,9 +813,110 @@ public class Check {
         rule.observe(c,all,settings,1940);
         rule.observe(c,all,settings,2150);
         if(rule.previous()!=b)throw new AssertionError("Notification missing without Oplus");
+        // Transient system chooser / permission dialogs between App A and App B.
+        for(String dialog:new String[]{"com.android.intentresolver","android","com.oplus.securitypermission"}){
+            if(!ReturnPolicy.isTransient(dialog))throw new AssertionError("Missing transient "+dialog);
+            rule.clear();
+            rule.observe(a,all,initial,2200);
+            rule.enter(new ReturnPolicy.Launch(99,dialog,b,dialog,"",true,false,false,false,2220));
+            rule.observe(b,all,initial,2260);
+            if(rule.previous()!=a)throw new AssertionError("Transient cold hop lost for "+dialog);
+            rule.clear();
+            rule.observe(a,all,initial,2300);
+            rule.enter(new ReturnPolicy.Launch(99,dialog,b,a.pkg(),"",false,true,false,false,2320));
+            rule.observe(b,all,initial,2360);
+            if(rule.previous()!=a)throw new AssertionError("Transient warm hop lost for "+dialog);
+            rule.clear();
+            rule.observe(a,all,initial,2400);
+            rule.enter(new ReturnPolicy.Launch(99,dialog,b,b.pkg(),"",false,false,false,false,2420));
+            rule.observe(b,all,initial,2460);
+            rule.observe(b,all,initial,2660);
+            if(rule.previous()!=null)throw new AssertionError("Plain resume after dialog leaked "+dialog);
+        }
+        // Aborted recents gesture must not veto a confirmed direct app-to-app launch.
+        rule.clear();
+        rule.observe(a,all,initial,3000);
+        rule.recents(3100);
+        rule.enter(open(a,b,"",3500));
+        rule.observe(b,all,initial,3550);
+        if(rule.previous()!=a)throw new AssertionError("Aborted recents vetoed direct launch");
+        // A slow sample must not turn a recents switch into a launch via a later window signal.
+        for(int firstSample:new int[]{1650,1870})for(boolean withEnter:new boolean[]{false,true})
+                for(boolean created:new boolean[]{false,true}){
+            rule.clear();
+            rule.observe(a,all,initial,0);
+            rule.recents(10);
+            if(created)rule.created(b.id(),60);
+            else rule.opened(b.id(),60);
+            if(withEnter)rule.enter(open(a,b,"launcherRecentTask",100));
+            rule.observe(b,all,initial,firstSample);
+            // At 2040 ms the recents guard has expired, but a retained hint would still match.
+            if(!rule.observe(b,all,initial,firstSample+170)||rule.previous()!=null)
+                throw new AssertionError("Slow recents switch created a prompt at "+firstSample);
+        }
+        // The same window hint still works for a slow ordinary launch without a ColorOS callback.
+        rule.clear();
+        rule.observe(a,all,initial,0);
+        rule.opened(b.id(),60);
+        rule.observe(b,all,initial,1650);
+        rule.observe(b,all,initial,1820);
+        if(rule.previous()!=a)throw new AssertionError("Lost slow window fallback");
+        // Same-app enter in pending before a target enter must still wait for delayed click confirmation.
+        rule.clear();
+        rule.observe(a,all,initial,4000);
+        rule.enter(new ReturnPolicy.Launch(1,a.pkg(),a,a.pkg(),"",false,false,false,false,4020));
+        rule.enter(new ReturnPolicy.Launch(1,a.pkg(),b,b.pkg(),"",false,false,false,false,4050));
+        if(rule.observe(b,all,initial,4090))throw new AssertionError("Same-app pending skipped signal wait");
+        rule.clicked(b.pkg(),4100,true);
+        if(!rule.observe(b,all,initial,4140)||rule.previous()!=a)
+            throw new AssertionError("Delayed click lost after same-app pending entry");
+        // Slow task restore (>500 ms, within 1500 ms) must preserve the remaining chain.
+        rule.clear();
+        rule.observe(a,all,initial,5000);
+        rule.enter(open(a,b,"",5020));
+        rule.observe(b,all,initial,5060);
+        rule.enter(open(b,c,"",5100));
+        rule.observe(c,all,initial,5140);
+        rule.beginReturn(5200);
+        if(rule.observe(c,all,initial,6000))throw new AssertionError("Slow restore timed out too early");
+        if(!rule.observe(b,all,initial,6150)||rule.previous()!=a)
+            throw new AssertionError("Slow restore dropped remaining hop");
         System.out.println("Previous task fallback without Oplus, redirects, reused tasks and veto checks passed");
     }
+    private static void returnBlocklist(){
+        String longId="com.example."+"a".repeat(68);
+        var titles=Map.of("com.one","相机","com.two","相机","com.web","浏览器",longId,"照片");
+        String legacy=" 相机 \r\ncom.one\ncom.missing\n\n旧名称\n照片\n相机";
+        var checked=ReturnPolicy.selectedApps(legacy,titles);
+        if(!checked.equals(Set.of("com.one","com.two","com.missing","旧名称",longId)))
+            throw new AssertionError("Ambiguous labels, duplicates or missing entries");
+        checked.remove("com.one");
+        String saved=String.join("\n",checked);
+        if(!checked.equals(ReturnPolicy.selectedApps(saved,titles))
+            ||!ReturnPolicy.selectedApps("",titles).isEmpty()
+            ||!checked.equals(ReturnPolicy.selectedApps(saved,Map.of())))
+            throw new AssertionError("Picker selection did not survive a reload");
+        var rule=new ReturnPolicy();
+        var camera=new ReturnPolicy.Task(1,"com.one","相机");
+        var web=new ReturnPolicy.Task(2,"com.web","浏览器");
+        var live=Map.of(1,camera.pkg(),2,web.pkg(),3,"com.two",4,longId);
+        rule.configure(saved,"",true,true);
+        rule.observe(camera,live,0);
+        rule.enter(open(camera,web,"",20));
+        rule.observe(web,live,60);
+        if(rule.previous()!=camera)throw new AssertionError("Unchecked namesake was blocked");
+        for(var blocked:List.of(new ReturnPolicy.Task(3,"com.two","新名称"),new ReturnPolicy.Task(4,longId,"照片"))){
+            rule.enter(open(web,blocked,"",80));
+            rule.observe(blocked,live,120);
+            if(rule.current()!=null||rule.previous()!=null)throw new AssertionError("Blocked destination");
+            rule.enter(open(blocked,web,"",140));
+            rule.observe(web,live,180);
+            if(rule.previous()!=null)throw new AssertionError("Blocked origin");
+        }
+        System.out.println("Previous task app picker, legacy names, missing apps and package filtering passed");
+    }
     private static void statusReturn(){
+        returnBlocklist();
         // PLZ110 at 560 dpi: the ROM starts the clock frame at x=77, although
         // the rounded screen permits placing the return arrow much farther left.
         int safe=ReturnPolicy.cornerEdge(160,160,160,100)+7;
@@ -1017,7 +1146,23 @@ public class Check {
                 {"FourGPlus","4G+"},{"LTEPlus","4G+"},{"LTE","4G"},{"NR5G","5G"},{"Unknown",""},{"ThreeG",""}}){
             if(!Protocol.label(sample[0]).equals(sample[1]))throw new AssertionError(sample[0]);
         }
-        System.out.println("9 label checks passed");
+        for(float d:new float[]{1f,2.5f,3.5f}){
+            if(Protocol.handleFollowY(0f,d)!=0f)throw new AssertionError("zero follow");
+            float prev=0f;
+            for(float dp:new float[]{4f,12f,25f,60f,150f,300f}){
+                float up=Protocol.handleFollowY(-dp*d,d);
+                float down=Protocol.handleFollowY(dp*d,d);
+                if(up>=prev||Math.abs(up)>=12f*d||Math.abs(up+down)>1e-4f)
+                    throw new AssertionError("follow curve "+dp);
+                prev=up;
+            }
+            if(Math.abs(Protocol.handleFollowY(-24f*d,d)+6f*d)>1e-4f
+                    ||Math.abs(Protocol.handleFollowY(-120f*d,d)+10f*d)>1e-4f)
+                throw new AssertionError("Short and long swipe amplitude");
+        }
+        if(Protocol.handleFollowY(-50f,0f)!=-50f||!Float.isNaN(Protocol.handleFollowY(Float.NaN,3f)))
+            throw new AssertionError("follow guard");
+        System.out.println("9 label checks and swipe-up follow-hand damping checks passed");
         if(args.length==0)return;
         Map<String,String> names=new TreeMap<>(); Set<String> models=new TreeSet<>();
         int count=0;
@@ -1039,8 +1184,13 @@ public class Check {
             {"/statusbar/window/StatusBarWindowView; extends","dispatchTouchEvent(Landroid/view/MotionEvent;)Z"},
             {"/navigationbar/views/NavigationBar; extends","getBarLayoutParamsForRotation(ILandroid/view/WindowMetrics;)Landroid/view/WindowManager$LayoutParams;"},
             {"/navigationbar/views/NavigationBar; extends","repositionNavigationBar(I)V"},
+            {"/navigationbar/views/NavigationBarView; extends","onMeasure(II)V"},
+            {"/shared/statusbar/phone/BarTransitions$BarBackgroundDrawable; extends","draw(Landroid/graphics/Canvas;)V"},
             {"/gesture/sidegesture/OplusNavigationHandle; extends","onAttachedToWindow()V"},
+            {"/gesture/sidegesture/OplusNavigationHandle; extends","setVertical(Z)V"},
             {"/gesture/sidegesture/OplusNavigationHandle; extends","onDraw(Landroid/graphics/Canvas;)V"},
+            {"/navigationbar/gestural/QuickswitchOrientedNavHandle; extends","setDeltaRotation(I)V"},
+            {"/gesture/sidegesture/animator/OplusHandleFollowHandAnimator; extends","startFollowHandYAnimator(F)V"},
             {"/HorizontalBatteryContentDrawable; extends","drawContent(Landroid/graphics/Canvas;Landroid/graphics/RectF;)V"},
             {"/statusbar/policy/Clock; extends","<init>(Landroid/content/Context;Landroid/util/AttributeSet;I)V"},
             {"/statusbar/policy/Clock; extends","getSmallTime()Ljava/lang/CharSequence;"},

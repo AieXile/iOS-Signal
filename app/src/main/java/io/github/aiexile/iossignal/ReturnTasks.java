@@ -213,8 +213,7 @@ final class ReturnTasks {
         return task;
     }
     private static boolean transientApp(String pkg){
-        return pkg.equals("android")||pkg.equals(Protocol.SYSTEM)
-            ||pkg.endsWith(".permissioncontroller")||pkg.endsWith(".intentresolver");
+        return ReturnPolicy.isTransient(pkg);
     }
     private static Page page(ActivityManager.RunningTaskInfo task){
         Intent base=task.baseIntent;
@@ -232,17 +231,20 @@ final class ReturnTasks {
         Task top=null;
         for(var info:manager.getRunningTasks(16)){
             if(display.getInt(info)!=0)continue;
+            int winMode=(int)mode.invoke(info);
             if(top==null){
+                // Skip non-running entries and PiP overlays (WINDOWING_MODE_PINNED == 2).
+                if(!info.isRunning||winMode==2)continue;
                 if(user.getInt(info)!=owner||info.topActivity==null)return null;
                 int kind=(int)type.invoke(info);
                 String pkg=info.topActivity.getPackageName();
                 if(kind==2||kind==3)return null; // HOME and recents break the chain.
                 if(transientApp(pkg))return new Snapshot(null,Map.of(),Map.of(),true);
-                if(kind!=1||(int)mode.invoke(info)!=1||!info.isRunning||info.taskId<0)return null;
+                if(kind!=1||winMode!=1||info.taskId<0)return null;
                 top=resolve(info.taskId,pkg);
             }
             if(info.isRunning&&info.topActivity!=null&&user.getInt(info)==owner
-                    &&(int)type.invoke(info)==1&&(int)mode.invoke(info)==1
+                    &&(int)type.invoke(info)==1&&winMode==1
                     &&!transientApp(info.topActivity.getPackageName())){
                 running.put(info.taskId,info.topActivity.getPackageName());
                 pages.put(info.taskId,page(info));

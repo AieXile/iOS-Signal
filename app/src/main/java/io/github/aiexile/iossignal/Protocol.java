@@ -10,6 +10,12 @@ final class Protocol {
     static final int BOTTOM_MIN=0, BOTTOM_MAX=120, BOTTOM_DEFAULT=22;
     static int handleLength(int dp){return Math.max(LENGTH_MIN,Math.min(LENGTH_MAX,dp));}
     static int handleBottom(int tenths){return Math.max(BOTTOM_MIN,Math.min(BOTTOM_MAX,tenths));}
+    // Keep the spring responsive on short swipes and ease into a 12 dp ceiling.
+    static float handleFollowY(float dy,float density){
+        if(dy==0f||density<=0f||!Float.isFinite(dy)||!Float.isFinite(density))return dy;
+        float limit=12f*density,scaled=dy*.5f;
+        return (limit*scaled)/(limit+Math.abs(scaled));
+    }
     static final int WEIGHT_MIN=100, WEIGHT_MAX=900, REGULAR=400;
     static final int SUMMARY_LIMIT=12500, CLOCK_LIMIT=24000;
     static final int MODULE_LIMIT=96000, DISPLAY_LIMIT=26000;

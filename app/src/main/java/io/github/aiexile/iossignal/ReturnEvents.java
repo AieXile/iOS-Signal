@@ -93,9 +93,12 @@ final class ReturnEvents {
         Intent launch=fresh||latest==null?(Intent)intent.get(info):latest;
         String action=launch==null?null:launch.getAction();
         boolean settings=action!=null&&action.startsWith("android.settings.");
-        boolean newLink=(fresh||delivered)&&(settings||Intent.ACTION_VIEW.equals(action)
-                ||launch!=null&&launch.hasCategory(Intent.CATEGORY_BROWSABLE));
-        String by=!fresh&&newLink?linkCaller(latest):(String)caller.get(info);
+        boolean linkAction=settings||Intent.ACTION_VIEW.equals(action)
+                ||launch!=null&&launch.hasCategory(Intent.CATEGORY_BROWSABLE);
+        String latestCaller=!fresh&&delivered?linkCaller(latest):null;
+        boolean newLink=fresh&&linkAction
+                ||delivered&&(linkAction||latestCaller!=null&&!latestCaller.isEmpty()&&!"com.oplus.metis".equals(latestCaller));
+        String by=!fresh&&delivered&&latestCaller!=null?latestCaller:(String)caller.get(info);
         boolean history=launch!=null&&(launch.getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)!=0;
         state="已收到";
         tasks.enter(id,pkg,task->new Launch(fromId,from,task,by,source,fresh,newLink,settings,history,time));

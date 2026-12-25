@@ -59,9 +59,17 @@ internal class ReturnSettings {
         }
         item {
             GlassCard {
-                Entry("应用简称",count(names)) { edit(panel,true) }
+                Entry("应用简称",count(names)) { editNames(panel) }
                 Divider()
-                Entry("应用黑名单",count(excluded)) { edit(panel,false) }
+                Entry("应用黑名单",count(excluded)) {
+                    panel.dialogs.show {
+                        AppBlocklist(panel,excluded) { value ->
+                            if (!panel.connected) excluded = value
+                            else if (!panel.save { putString(ReturnPolicy.BLOCKED,value) }) return@AppBlocklist
+                            panel.dialogs.close()
+                        }
+                    }
+                }
             }
         }
         item { Note("仅支持能识别来源、同一用户的独立全屏任务。最多逐级返回 8 次。回桌面、锁屏或超时会清空返回链，原任务已结束时不会重新启动。",Modifier.padding(horizontal = 12.dp)) }
@@ -70,24 +78,21 @@ internal class ReturnSettings {
     private fun count(text: String) = text.lineSequence().count { it.isNotBlank() }.let {
         if (it == 0) "未设置" else "$it 条"
     }
-    private fun edit(panel: Panel, alias: Boolean) = panel.dialogs.show {
-        var input by remember { mutableStateOf(if (alias) names else excluded) }
-        val valid = !alias || input.lineSequence().all {
+    private fun editNames(panel: Panel) = panel.dialogs.show {
+        var input by remember { mutableStateOf(names) }
+        val valid = input.lineSequence().all {
             it.isBlank() || ('=' in it && it.substringBefore('=').isNotBlank() && it.substringAfter('=').isNotBlank())
         }
-        panel.dialogs.Sheet(if (alias) "应用简称" else "应用黑名单",footer = {
+        panel.dialogs.Sheet("应用简称",footer = {
             panel.dialogs.Actions(if (panel.connected) "保存" else "预览",valid) {
                 val value = input.trim()
-                val key = if (alias) ReturnPolicy.ALIASES else ReturnPolicy.BLOCKED
-                if (!panel.connected) {
-                    if (alias) names = value else excluded = value
-                } else if (!panel.save { putString(key,value) }) return@Actions
+                if (!panel.connected) names = value
+                else if (!panel.save { putString(ReturnPolicy.ALIASES,value) }) return@Actions
                 panel.dialogs.close()
             }
         }) {
-            Note(if (alias) "每行填写一组「应用名=简称」，也可以用包名。包名优先，清空可恢复原名。"
-                else "每行填写一个应用名或包名。切入或离开这些应用时都隐藏返回提示。")
-            Field(if (alias) "哔哩哔哩=B站\ncom.tencent.mm=微信" else "相机\ncom.example.app",input,2048,7) { input = it }
+            Note("每行填写一组「应用名=简称」，也可以用包名。包名优先，清空可恢复原名。")
+            Field("哔哩哔哩=B站\ncom.tencent.mm=微信",input,2048,7) { input = it }
             if (!valid) Note("请检查每行的等号和两侧内容。")
         }
     }

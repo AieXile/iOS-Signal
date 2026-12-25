@@ -311,12 +311,19 @@ final class StatusReturn {
         @Override public void setColorFilter(ColorFilter filter){}
         @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
     }
+    private boolean touchable(){
+        return drawn&&!locked&&!transientWindow&&goal>0&&opacity>=.8f&&history.previous()!=null
+            &&icons.clockVisible(clock)&&bar!=null&&bar.getHeight()>0
+            &&clock.getRootView().getHeight()<=bar.getHeight()*3;
+    }
     private boolean inside(float x,float y){
-        if(!drawn||locked||transientWindow||goal==0||opacity<.8f||history.previous()==null
-                ||!icons.clockVisible(clock)||clock.getRootView().getHeight()>clock.getHeight()*3)return false;
+        if(!touchable())return false;
         clock.getLocationOnScreen(pos);
-        return x>=prompt.screenX&&x<prompt.screenX+Math.min(reserved,goal)
-            &&y>=pos[1]&&y<pos[1]+clock.getHeight();
+        int clockBottom=pos[1]+clock.getHeight();
+        bar.getLocationOnScreen(pos);
+        int barBottom=pos[1]+bar.getHeight();
+        return x>=0&&x<prompt.screenX+Math.min(reserved,goal)
+            &&y>=0&&y<Math.max(clockBottom,barBottom);
     }
     private void touch(MotionEvent event){
         float x=event.getRawX(),y=event.getRawY();
@@ -330,7 +337,7 @@ final class StatusReturn {
                     tap.move(event.getHistoricalX(i)+x-event.getX(),event.getHistoricalY(i)+y-event.getY(),slop);
                 tap.move(x,y,slop);
                 if(event.getActionMasked()==MotionEvent.ACTION_UP
-                    &&tap.up(x,y,slop,event.getEventTime(),ViewConfiguration.getLongPressTimeout())&&inside(x,y)){
+                    &&tap.up(x,y,slop,event.getEventTime(),ViewConfiguration.getLongPressTimeout())&&touchable()){
                     Task current=history.current(),target=history.previous();
                     history.beginReturn(SystemClock.uptimeMillis());
                     render(true);

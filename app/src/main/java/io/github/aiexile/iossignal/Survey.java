@@ -108,7 +108,11 @@ final class Survey {
                     ||name.endsWith("/systemui/shared/system/TaskStackChangeListener;")
                     ||name.endsWith("/systemui/statusbar/window/StatusBarWindowView;"))return 0;
             if(name.endsWith("/navigationbar/views/NavigationBar;")
-                    ||name.endsWith("/gesture/sidegesture/OplusNavigationHandle;"))return 0;
+                    ||name.endsWith("/navigationbar/views/NavigationBarView;")
+                    ||name.endsWith("/shared/statusbar/phone/BarTransitions$BarBackgroundDrawable;")
+                    ||name.endsWith("/gesture/sidegesture/OplusNavigationHandle;")
+                    ||name.endsWith("/navigationbar/gestural/QuickswitchOrientedNavHandle;")
+                    ||name.endsWith("/gesture/sidegesture/animator/OplusHandleFollowHandAnimator;"))return 0;
             if(name.endsWith("/OplusHomeStatusBarViewModelImpl$isClockVisibleWithSeedling$1;")
                     ||name.endsWith("/OplusHomeStatusBarViewModelImpl$seedlingIntersectsMinutesArea$1;")
                     ||name.endsWith("/shared/ui/model/VisibilityModel;")
@@ -175,10 +179,13 @@ final class Survey {
                     ||k.equals("calculatesecondtextmaxwidth")||k.equals("setfonttypeface")||k.equals("onhiddenchanged")||k.equals("ishidden")
                     ||k.equals("calculateminutestextwidth")||k.equals("reloaddimens")||k.equals("onconfigurationchanged")
                     ||k.equals("getbarlayoutparamsforrotation")||k.equals("repositionnavigationbar")
+                    ||k.equals("draw")&&keys.get(h(m)).endsWith("/BarTransitions$BarBackgroundDrawable;")
                     ||k.equals("dispatchtouchevent")&&keys.get(h(m)).endsWith("/StatusBarWindowView;")
                     ||(k.equals("getinstance")||k.endsWith("registertaskstacklistener")||k.equals("ontaskstackchanged")
                         ||k.equals("ontaskmovedtofront")||k.equals("ontaskremoved"))&&keys.get(h(m)).contains("/TaskStackChangeListener")
-                    ||k.equals("onattachedtowindow")&&keys.get(h(m)).endsWith("/OplusNavigationHandle;")
+                    ||(k.equals("onattachedtowindow")||k.equals("setvertical"))&&keys.get(h(m)).endsWith("/OplusNavigationHandle;")
+                    ||k.equals("setdeltarotation")&&keys.get(h(m)).endsWith("/QuickswitchOrientedNavHandle;")
+                    ||k.equals("startfollowhandyanimator")&&keys.get(h(m)).endsWith("/OplusHandleFollowHandAnimator;")
                     ||k.equals("onfinishinflate")||k.equals("bindrealview")||k.equals("getmview")||k.equals("updateminwidth")
                     ||clockMotion||k.equals("reloadstatclockdimens")||k.equals("refreshwidth")
                     ||k.equals("dispatchevents")||k.equals("getallnotifs")||k.equals("getsbn")

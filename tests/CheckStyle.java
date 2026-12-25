@@ -148,9 +148,13 @@ class CheckStyle {
         var names = all.keySet().stream().filter(name -> style.matcher(name).matches()).sorted().toList();
         if (!args[2].isEmpty()) {
             var host = resources(aapt2, args[2]);
-            for (String name : new String[]{"id/home_handle","layout/home_handle","dimen/navigation_handle_radius",
+            for (String name : new String[]{"id/navigation_bar_view","layout/navigation_bar",
+                    "id/home_handle","layout/home_handle","dimen/navigation_handle_radius",
                     "dimen/navigation_handle_height","dimen/navigation_handle_bottom","dimen/navigation_home_handle_width"})
                 require(host.containsKey(name), "Missing SystemUI gesture handle resource: " + name);
+            String nav = xmlTree(aapt2, args[2], host.get("layout/navigation_bar"));
+            require(nav.contains("E: com.oplusos.systemui.navigationbar.OplusNavigationBarView")
+                    && nav.contains(host.get("id/navigation_bar_view")), "Unexpected navigation bar host");
             String handle = xmlTree(aapt2, args[2], host.get("layout/home_handle"));
             require(handle.contains("E: com.oplus.systemui.navigationbar.gesture.sidegesture.OplusNavigationHandle"),
                     "Unexpected gesture handle view");

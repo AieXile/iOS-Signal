@@ -39,6 +39,11 @@ final class ReturnPolicy {
     static int promptWidth(int limit,int clockBody,int left,int capsule){
         return Math.max(0,limit-clockBody-left-capsule);
     }
+    static boolean isTransient(String pkg){
+        return pkg!=null&&(pkg.equals("android")||pkg.equals(Protocol.SYSTEM)
+            ||pkg.endsWith(".permissioncontroller")||pkg.endsWith(".intentresolver")
+            ||pkg.endsWith(".securitypermission"));
+    }
 
     record Task(int id,String pkg,String title){
         boolean matches(int other,String name){return id==other&&pkg.equals(name);}
@@ -79,15 +84,22 @@ final class ReturnPolicy {
                     ||fromHistory||launcher())
                 return Scene.NONE;
             if(cloudLink()&&!clicked)return destination(to,settings);
-            if(!origin.matches(fromId,from))return Scene.NONE;
+            // The notification source can survive the exit activity and its task ID.
             if(clicked||notification())return Scene.NOTIFICATION;
+            boolean transientFrom=isTransient(from);
+            if(!origin.matches(fromId,from)&&!transientFrom)return Scene.NONE;
             // A newly created VIEW entry can be forwarded by a browser or a resolver.
-            if(!(first&&newLink)&&(!origin.pkg.equals(caller)||(!first&&!newLink)))return Scene.NONE;
+            if(!(first&&newLink)
+                    &&((!origin.pkg.equals(caller)&&!(transientFrom&&(newLink||isTransient(caller))))
+                        ||(!first&&!newLink)))
+                return Scene.NONE;
             return destination(to,settings);
         }
     }
     private record Hop(Task task,Scene scene){}
     private static final int LIMIT=8;
+    // Keep launch evidence and the signals that veto it for the same interval.
+    private static final long SIGNAL_MS=2000;
     private final ArrayList<Hop> path=new ArrayList<>();
     private final ArrayList<Launch> pending=new ArrayList<>();
     private Task current,returning,waiting;
@@ -99,10 +111,13 @@ final class ReturnPolicy {
     private long openedAt,createdAt,recentsUntil;
     private String detection="等待跳转";
     String detection(){return detection;}
-    void opened(int id,long time){opening=id;openedAt=time;}
-    void created(int id,long time){created=id;createdAt=time;}
+    private boolean inRecents(long time){return recentsUntil>0&&time<=recentsUntil;}
+    // A window hint received during recents must not become valid after the veto expires.
+    void opened(int id,long time){if(!inRecents(time)){opening=id;openedAt=time;}}
+    void created(int id,long time){if(!inRecents(time)){created=id;createdAt=time;}}
     void recents(long time){
-        recentsUntil=time+1500;
+        recentsUntil=time+SIGNAL_MS;
+        opening=created=-1;
         if(time>=clickTime)clickPackage=null;
     }
     private boolean showSettings=true,showNotifications=true;
@@ -117,13 +132,34 @@ final class ReturnPolicy {
         }
         return out.toString().trim();
     }
+    private static String blockKey(String line){
+        String key=line.trim();
+        // The display label limit must not truncate a package ID.
+        return key.length()>64&&key.matches("[a-zA-Z0-9_]+(?:\\.[a-zA-Z0-9_]+)+")?key:clean(key);
+    }
+    // Only the settings picker resolves legacy labels. Keep unmatched rules removable.
+    static Set<String> selectedApps(String saved,Map<String,String> titles){
+        Set<String> keys=new HashSet<>();
+        for(String line:saved.split("\n")){
+            String key=blockKey(line);
+            if(!key.isEmpty())keys.add(key);
+        }
+        Set<String> selected=new HashSet<>(keys);
+        titles.forEach((pkg,title)->{
+            if(keys.contains(title)&&!titles.containsKey(title)){
+                selected.remove(title);
+                selected.add(pkg);
+            }
+        });
+        return selected;
+    }
     void configure(String exclude,String names,boolean settings,boolean notifications){
         showSettings=settings;
         showNotifications=notifications;
         blocked.clear();
         aliases.clear();
         for(String line:exclude.split("\n")){
-            String key=clean(line);
+            String key=blockKey(line);
             if(!key.isEmpty())blocked.add(key);
         }
         for(String line:names.split("\n")){
@@ -167,7 +203,7 @@ final class ReturnPolicy {
         returning=previous();
         pending.clear();waiting=null;clickPackage=null;
         opening=created=-1;recentsUntil=0;
-        deadline=time+500;
+        deadline=time+1500;
     }
     private boolean allowed(Scene scene){
         return scene==Scene.APP||scene==Scene.SETTINGS&&showSettings
@@ -193,25 +229,27 @@ final class ReturnPolicy {
         }
         // Banner click confirmation can follow the task callback by a few frames.
         // Match only the next app, and never carry a click across an intervening switch.
-        boolean clicked=next.pkg.equals(clickPackage)&&at>=clickTime-200&&at-clickTime<=2000;
+        boolean clicked=next.pkg.equals(clickPackage)&&at>=clickTime-200&&at-clickTime<=SIGNAL_MS;
         if(clicked&&clickConfirmed){
             detection="通知点击";
             return Scene.NOTIFICATION;
         }
-        if(recentsUntil>0&&at<=recentsUntil||launch!=null&&(launch.launcher()||launch.fromHistory)){
+        if(launch!=null&&(launch.launcher()||launch.fromHistory)){
             detection="普通切换";
             return Scene.NONE;
         }
-        if(clicked||launch!=null&&launch.notification()&&!launch.cloudLink()){
+        Scene direct=launch==null?Scene.NONE:launch.scene(current,clicked);
+        if(direct==Scene.APP||direct==Scene.SETTINGS){
+            detection=launch.cloudLink()?"流体云链接":"应用回调";
+            return direct;
+        }
+        if(inRecents(at)){
+            detection="普通切换";
+            return Scene.NONE;
+        }
+        if(clicked||direct==Scene.NOTIFICATION){
             detection="通知";
             return Scene.NOTIFICATION;
-        }
-        if(launch!=null){
-            Scene direct=launch.scene(current,false);
-            if(direct!=Scene.NONE){
-                detection=launch.cloudLink()?"流体云链接":"应用回调";
-                return direct;
-            }
         }
         // The entry activity may have already finished by the time ColorOS reports the
         // destination. Detect the launch independently from the two adjacent task samples.
@@ -219,8 +257,8 @@ final class ReturnPolicy {
         boolean grew=page!=null&&old!=null&&page.depth>old.depth;
         boolean changed=page!=null&&old!=null&&page.component!=old.component&&page.depth>=old.depth;
         boolean added=page!=null&&old==null&&!lastPages.isEmpty()&&!page.history&&(page.link||page.settings);
-        boolean newTask=next.id==created&&time-createdAt<=1000;
-        boolean open=next.id==opening&&time-openedAt<=1000;
+        boolean newTask=next.id==created&&time-createdAt<=SIGNAL_MS;
+        boolean open=next.id==opening&&time-openedAt<=SIGNAL_MS;
         if(!newTask&&!open&&!grew&&!changed&&!added){
             detection="未检测到新页面";
             return Scene.NONE;
@@ -252,8 +290,8 @@ final class ReturnPolicy {
     }
     boolean observe(Task now,Map<Integer,String> running,Map<Integer,Page> pages,long time){
         if(now==null||excluded(now)){clear();return true;}
-        pending.removeIf(event->time-event.time>1000);
-        if(time-clickTime>2000)clickPackage=null;
+        pending.removeIf(event->time-event.time>SIGNAL_MS);
+        if(time-clickTime>SIGNAL_MS)clickPackage=null;
         int end=-1;
         for(int i=pending.size()-1;i>=0;i--){
             if(pending.get(i).to.matches(now.id,now.pkg)){end=i;break;}
@@ -278,14 +316,16 @@ final class ReturnPolicy {
         }else if(end>=0){
             // Replay confirmed transitions even when the final top equals the initial top,
             // or both app enters beat the first task sample after leaving HOME.
+            boolean moved=false;
             for(int i=0;i<=end;i++){
                 Launch event=pending.get(i);
                 if(current==null)current=event.to;
                 else if(!event.to.matches(current.id,current.pkg)){
                     Scene scene=classify(event.to,event,pages.get(event.to.id),time);
-                    if(end==0&&scene==Scene.NONE&&!event.launcher()&&!event.fromHistory
+                    if(!moved&&i==end&&scene==Scene.NONE&&!event.launcher()&&!event.fromHistory
                             &&!pages.isEmpty()&&awaitSignals(now,time))return false;
                     advance(event.to,scene,running);
+                    moved=true;
                 }
                 else if(event.launcher())path.clear();
             }
