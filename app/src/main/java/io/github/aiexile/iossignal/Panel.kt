@@ -62,10 +62,8 @@ internal class Panel : Screen() {
     private var weights by mutableStateOf(AppleFont.entries.associateWith { REGULAR })
     private val liveWeights = mutableStateMapOf<AppleFont,Int>()
     private var livePercent by mutableStateOf<Int?>(null)
-    private var settings: SharedPreferences? = null
     private val returns = ReturnSettings()
-    var connected by mutableStateOf(false)
-        private set
+    val connected get() = access.allowed
     var tuning by mutableStateOf(Tuning())
         private set
     private var flags by mutableStateOf(defaults)
@@ -95,8 +93,16 @@ internal class Panel : Screen() {
         catalog = Presets(this, state)
         modelName = device()
         DeviceNames.whenReady(this) { modelName = device() }
-        Thread({ runCatching { CommunityKey.get(applicationContext) } }, "PrepareCommunityKey").start()
         setContent {
+            if (!connected) {
+                BlockedPage()
+                return@setContent
+            }
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { CommunityKey.get(applicationContext) }
+                }
+            }
             val stack = rememberSaveable { navBackStackOf(PanelHome) }
             val preview = remember { BackPreview() }
             val radius = rememberNavSystemCornerRadius()
@@ -174,16 +180,13 @@ internal class Panel : Screen() {
         val preview = detail != IconPage.NAVIGATION && detail != IconPage.RETURN
         GlassPage(detail.title, rememberLazyListState(), onBack = onBack, covered = covered,
             pinned = if (preview) { fraction -> PinnedPreview(fraction) } else null) {
-            if (preview) {
-                item { Spacer(Modifier.height(103.dp)) }
-                if (!connected) item { Note("未连接时仅供预览，修改不会保存。",Modifier.padding(horizontal = 10.dp)) }
-            }
+            if (preview) item { Spacer(Modifier.height(103.dp)) }
             when (detail) {
                 IconPage.CLOCK -> clockItems()
                 IconPage.RETURN -> {
                     item {
                         GlassCard {
-                            Toggle(ReturnPolicy.ENABLED,"状态栏返回",if (connected) "跨应用跳转后，轻点时钟左侧的名称逐级返回" else "未连接时仅供预览，修改不会保存")
+                            Toggle(ReturnPolicy.ENABLED,"状态栏返回","跨应用跳转后，轻点时钟左侧的名称逐级返回")
                             if (flags.getValue(ReturnPolicy.ENABLED)) {
                                 Divider()
                                 Toggle(ReturnPolicy.APPLE,"苹果字体","字母和数字使用 SF Pro，中文跟随系统")
@@ -211,16 +214,14 @@ internal class Panel : Screen() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
+    override fun onAccessOpened() {
         live.start()
         checkRelease(false)
         refreshUpdate()
     }
 
-    override fun onPause() {
+    override fun onAccessClosed() {
         live.stop()
-        super.onPause()
     }
 
     override fun refreshUpdate() {
@@ -238,31 +239,25 @@ internal class Panel : Screen() {
     override fun refreshPage() {
         warning = protection.orEmpty()
         try {
-            val framework = service
-            val p = framework?.getRemotePreferences("icons")
-            connected = p != null && framework.scope.contains(SYSTEM)
-            settings = if (connected) p else null
-            tuning = Tuning().apply { read { p?.getInt(it.key,it.initial) ?: it.initial } }
+            val p = settings ?: return
+            tuning = Tuning().apply { read { p.getInt(it.key,it.initial) } }
             available = matched
-            flags = defaults.mapValues { (key, initial) -> supported(key) && (p?.getBoolean(key, initial) ?: initial) }
+            flags = defaults.mapValues { (key, initial) -> supported(key) && p.getBoolean(key, initial) }
             returns.read(p)
             weights = AppleFont.entries.associateWith { font ->
-                AppleFont.resolve(true,true,p?.getInt(font.weight,REGULAR) ?: REGULAR)
+                AppleFont.resolve(true,true,p.getInt(font.weight,REGULAR))
             }
-            mask = ClockSlot.selection(p?.getInt(CLOCK_SLOTS,-1) ?: -1,p?.getInt(LEGACY_CLOCK_SLOTS,0) ?: 0)
-            custom = Protocol.Symbol.custom(p?.getString(CUSTOM,"NONE"))
-            percent = notificationPercent(p?.getInt(NOTIFICATION_PERCENT,NOTIFICATION_DEFAULT) ?: NOTIFICATION_DEFAULT)
-            handleLengthDp = handleLength(p?.getInt(HANDLE_LENGTH,LENGTH_DEFAULT) ?: LENGTH_DEFAULT)
-            handleBottomTenths = handleBottom(p?.getInt(HANDLE_BOTTOM,BOTTOM_DEFAULT) ?: BOTTOM_DEFAULT)
+            mask = ClockSlot.selection(p.getInt(CLOCK_SLOTS,-1),p.getInt(LEGACY_CLOCK_SLOTS,0))
+            custom = Protocol.Symbol.custom(p.getString(CUSTOM,"NONE"))
+            percent = notificationPercent(p.getInt(NOTIFICATION_PERCENT,NOTIFICATION_DEFAULT))
+            handleLengthDp = handleLength(p.getInt(HANDLE_LENGTH,LENGTH_DEFAULT))
+            handleBottomTenths = handleBottom(p.getInt(HANDLE_BOTTOM,BOTTOM_DEFAULT))
             styleNote = when {
-                !connected -> "未连接时仅供预览，修改不会保存。"
                 matched < 0 -> "图标样式在重新加载系统界面后生效。"
                 flags["style"] != runningStyle -> "设置已保存，重启系统界面后生效。"
                 else -> styleStatus.orEmpty()
             }
             status = when {
-                p == null -> "请在 LSPosed 启用本模块"
-                !connected -> "请在 LSPosed 勾选「系统界面」"
                 matched < 0 -> "已连接 LSPosed  ·  系统界面"
                 matched != Match.ALL -> "接口匹配 ${matched.countOneBits()}/${Match.COUNT}  ·  查看未适配项"
                 !textReached -> "接口匹配 5/5 · 暂未检测到制式绘制"
@@ -270,9 +265,7 @@ internal class Panel : Screen() {
             }
         } catch (e: RuntimeException) {
             ModuleLog.error("读取面板",e)
-            settings = null
-            connected = false
-            status = "请检查 LSPosed 服务"
+            lock(AccessGate.State.ERROR)
         }
     }
 
@@ -287,8 +280,8 @@ internal class Panel : Screen() {
 
     fun save(edit: SharedPreferences.Editor.() -> Unit): Boolean {
         try {
-            val p = settings ?: error("Disconnected")
-            if (service?.scope?.contains(SYSTEM) != true) error("No scope")
+            if (!connected) return false
+            val p = verifiedSettings() ?: return false
             p.edit().apply(edit).apply()
             ModuleLog.event("设置","写入成功")
             refreshPage()
@@ -296,7 +289,7 @@ internal class Panel : Screen() {
         } catch (e: RuntimeException) {
             ModuleLog.error("保存设置",e)
             toast("未保存，请检查 LSPosed 连接")
-            refreshPage()
+            lock(AccessGate.State.ERROR)
             return false
         }
     }
@@ -393,9 +386,7 @@ internal class Panel : Screen() {
     private fun Toggle(key: String, title: String, detail: String, enabled: Boolean = true) {
         Setting(title, if (supported(key)) detail else "当前系统接口未匹配", flags.getValue(key),
             supported(key) && enabled) { on ->
-            if (connected) {
-                if (!save { putBoolean(key,on) }) return@Setting
-            } else flags = flags + (key to on)
+            save { putBoolean(key,on) }
         }
     }
 
@@ -412,8 +403,7 @@ internal class Panel : Screen() {
         DisposableEffect(font) { onDispose { liveWeights.remove(font) } }
         fun commit(value: Int) {
             liveWeights.remove(font)
-            if (connected) save { putInt(font.weight,value) }
-            else weights = weights + (font to value)
+            save { putInt(font.weight,value) }
         }
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 14.dp)) {
             AdjustSlider("${title}字重",number.toString(),number,WEIGHT_MIN,WEIGHT_MAX,1,
@@ -540,7 +530,7 @@ internal class Panel : Screen() {
                     DisposableEffect(Unit) { onDispose { livePercent = null } }
                     fun commit(value: Int) {
                         livePercent = null
-                        if (connected) save { putInt(NOTIFICATION_PERCENT,value) } else percent = value
+                        save { putInt(NOTIFICATION_PERCENT,value) }
                     }
                     Column(Modifier.padding(16.dp)) {
                         AdjustSlider("通知图标比例","$number%",number,NOTIFICATION_MIN,NOTIFICATION_MAX,1,
@@ -586,9 +576,8 @@ internal class Panel : Screen() {
     private fun LazyListScope.navigationItems() {
         item {
             GlassCard {
-                Toggle(IMMERSIVE_NAV,"沉浸式横条",if (connected) "让应用内容延伸到底部。切换开关后需重启系统界面"
-                    else "连接系统界面后可设置",connected)
-                if (connected && flags.getValue(IMMERSIVE_NAV)) HandleControls()
+                Toggle(IMMERSIVE_NAV,"沉浸式横条","让应用内容延伸到底部。切换开关后需重启系统界面")
+                if (flags.getValue(IMMERSIVE_NAV)) HandleControls()
             }
         }
     }
@@ -622,8 +611,8 @@ internal class Panel : Screen() {
     private fun chooseSlots() = dialogs.show {
         var draft by remember { mutableIntStateOf(mask) }
         dialogs.Sheet("时钟后图标",footer = {
-            dialogs.Actions(if (connected) "应用" else "预览") {
-                if (!connected) mask = draft else if (!save { putInt(CLOCK_SLOTS,draft) }) return@Actions
+            dialogs.Actions("应用") {
+                if (!save { putInt(CLOCK_SLOTS,draft) }) return@Actions
                 dialogs.close()
             }
         }) {
@@ -641,7 +630,7 @@ internal class Panel : Screen() {
             Note("自选图标优先于定位，其他已勾选的状态可替换它。")
             Protocol.Symbol.entries.take(Protocol.Symbol.PLANE.ordinal+1).forEach { item ->
                 Row(Modifier.fillMaxWidth().clickable(interactionSource = null, indication = null) {
-                    if (!connected) custom = item else if (!save { putString(CUSTOM,item.name) }) return@clickable
+                    if (!save { putString(CUSTOM,item.name) }) return@clickable
                     dialogs.close()
                 }.heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
                     val glyph = remember(item) { ClockGlyph(item) }

@@ -78,7 +78,6 @@ private fun Panel.editLayout(group: Group) = dialogs.show {
         }
     }) {
         Note(group.hint)
-        if (!connected) Label("仅预览，连接 LSPosed 并勾选系统界面后可应用。",13,colors.warn)
         group.options.forEach { option ->
             val n = draft.get(option)
             val step = if (option in listOf(TOP,BOTTOM,LEFT,RIGHT)) 10 else 1

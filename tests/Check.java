@@ -1053,7 +1053,30 @@ public class Check {
         if(tap.up(20,10,8,500,500))throw new AssertionError("Long press returned");
         System.out.println("Previous task, chain, scenes, aliases, exclusion, reset, expiry and gesture checks passed");
     }
+    private static void colorOs(){
+        String rom="ro.build.version.oplusrom",region="ro.vendor.oplus.regionmark";
+        Map<String,String> props=new HashMap<>();
+        java.util.function.Function<String,String> read=key->props.getOrDefault(key,"");
+        if(!ColorOs.version("OPPO","PMX110","Android",read).isEmpty())throw new AssertionError("missing ROM");
+        props.put(rom,"V17.0.0");
+        if(!ColorOs.version("OPPO","PMX110","",read).equals("17.0.0"))throw new AssertionError("OPPO");
+        props.put(rom+".display","16.0");
+        if(!ColorOs.version("OnePlus","PLK110","",read).equals("16.0"))throw new AssertionError("OnePlus CN");
+        for(String brand:List.of("realme","Google","Xiaomi","unknown"))
+            if(!ColorOs.version(brand,"PLZ110","",read).isEmpty())throw new AssertionError(brand);
+        for(String display:List.of("OxygenOS 16","LineageOS","AOSP","CPH2747_16.0.2.401(EX01)"))
+            if(!ColorOs.version("OnePlus","PLZ110",display,read).isEmpty())throw new AssertionError(display);
+        if(!ColorOs.version("OnePlus","CPH2747","",read).isEmpty())throw new AssertionError("ambiguous firmware");
+        props.put(region,"CN");
+        if(ColorOs.version("oneplus","OTHER","",read).isEmpty())throw new AssertionError("China region");
+        props.put("ro.build.display.full_id","CPH2747_16.0.2.401(EX01)");
+        if(!ColorOs.version("OnePlus","PLZ110","",read).isEmpty())throw new AssertionError("overseas build");
+        props.put(rom+".display","unknown");
+        if(!ColorOs.version("OPPO","PMX110","",read).isEmpty())throw new AssertionError("bad ROM");
+        System.out.println("ColorOS device and firmware checks passed");
+    }
     public static void main(String[] args)throws Exception{
+        colorOs();
         returnRaces();
         returnDepthAndReuse();
         returnNotification();

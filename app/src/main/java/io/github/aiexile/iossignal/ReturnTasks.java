@@ -181,10 +181,10 @@ final class ReturnTasks {
                 if(target!=null){
                     boolean valid=state!=null&&ReturnPolicy.valid(current,target,state.top,state.running)&&available();
                     if(token!=generation)return;
-                    if(valid)manager.moveTaskToFront(target.id(),0);
+                    boolean moved=valid&&moveToFront(target);
                     main.post(()->{
                         if(token!=generation)return;
-                        if(!valid)update.accept(null);
+                        if(!moved)update.accept(null);
                         request();
                     });
                 }else main.post(()->{if(token==generation)update.accept(state);});
@@ -196,6 +196,14 @@ final class ReturnTasks {
                 });
             }
         });
+    }
+    // Lint checks the module manifest, but this call runs with SystemUI's own permissions.
+    @android.annotation.SuppressLint("MissingPermission")
+    private boolean moveToFront(Task target){
+        if(context.checkSelfPermission(android.Manifest.permission.REORDER_TASKS)!=PackageManager.PERMISSION_GRANTED)
+            return false;
+        manager.moveTaskToFront(target.id(),0);
+        return true;
     }
     private boolean available(){
         return power.isInteractive()&&!lock.isKeyguardLocked()

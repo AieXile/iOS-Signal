@@ -49,7 +49,6 @@ internal fun LazyListScope.presetItems(panel: Panel, scroll: LazyListState) {
             }
         }
     }
-    if (!panel.connected) hint("未连接系统界面。可以浏览预设，应用前请检查 LSPosed 作用域。")
     if (data.unreadable) {
         hint("预设列表暂时无法读取。")
         return

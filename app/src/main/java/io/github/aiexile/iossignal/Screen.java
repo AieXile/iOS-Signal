@@ -5,6 +5,7 @@ import android.os.*;
 import android.view.*;
 import android.widget.*;
 import io.github.libxposed.service.*;
+import io.github.aiexile.iossignal.AccessGate.State;
 import io.noties.markwon.*;
 import io.noties.markwon.core.MarkwonTheme;
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin;
@@ -19,20 +20,65 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
     static volatile boolean runningStyle;
     static volatile boolean textReached;
     static volatile String styleStatus="";
-    private static WeakReference<Screen> active=new WeakReference<>(null);
+    private static volatile WeakReference<Screen> active=new WeakReference<>(null);
     private static boolean attached;
     private static final XposedServiceHelper.OnServiceListener sink=new XposedServiceHelper.OnServiceListener(){
         public void onServiceBind(XposedService s){service=s;ModuleLog.event("框架","已连接");notifyScreen();}
         public void onServiceDied(XposedService s){if(service==s){service=null;matched=-1;ModuleLog.event("框架","连接中断");}notifyScreen();}
         private void notifyScreen(){
             Screen a=active.get();
-            if(a!=null)a.main.post(()->{if(a.visible){a.refreshPage();a.scheduleCheck();}});
+            if(a!=null)a.main.post(a::checkAccess);
         }
     };
     final Handler main=new Handler(Looper.getMainLooper());
     boolean night,visible;
     Appearance appearance;
     final GlassDialogs dialogs=new GlassDialogs();
+    final AccessGate access=new AccessGate();
+    SharedPreferences settings;
+    private boolean sessionActive;
+    void onAccessOpened(){}
+    void onAccessClosed(){}
+    private void stopSession(){
+        if(sessionActive){sessionActive=false;onAccessClosed();}
+    }
+    void lock(State reason){
+        settings=null;
+        access.setState(reason);
+        pending="";mode=AUTO;
+        main.removeCallbacks(auto);
+        main.removeCallbacks(timeout);
+        dialogs.close();
+        stopSession();
+    }
+    // Revalidate at the point of use as well as on resume and binder changes.
+    final SharedPreferences verifiedSettings(){
+        String version=DeviceNames.colorOs();
+        if(version==null){lock(State.CHECKING);return null;}
+        if(version.isEmpty()){lock(State.UNSUPPORTED);return null;}
+        XposedService s=service;
+        if(s==null){lock(State.DISCONNECTED);return null;}
+        try{
+            if(!s.getScope().contains(Protocol.SYSTEM)){lock(State.SCOPE);return null;}
+            SharedPreferences p=s.getRemotePreferences("icons");
+            if(s!=service){lock(State.DISCONNECTED);return null;}
+            return Objects.requireNonNull(p);
+        }catch(RuntimeException e){
+            ModuleLog.error("检查模块连接",e);
+            lock(State.ERROR);
+            return null;
+        }
+    }
+    final void checkAccess(){
+        if(!visible||isFinishing()||isDestroyed())return;
+        settings=verifiedSettings();
+        if(settings==null)return;
+        refreshPage();
+        if(settings==null)return;
+        access.setState(State.READY);
+        if(!sessionActive){sessionActive=true;onAccessOpened();}
+        scheduleCheck();
+    }
     SharedPreferences local;
     private String pending="";
     private int mode;
@@ -55,6 +101,7 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
         refreshPage();
     }
     private void rootRestart(){
+        if(verifiedSettings()==null)return;
         if(rootBusy){toast("正在重启系统界面");return;}
         rootBusy=true;
         new Thread(()->{
@@ -124,10 +171,10 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
     boolean autoEnabled(){return local.getBoolean("auto",true);}
     void scheduleCheck(){
         main.removeCallbacks(auto);
-        if(autoEnabled())main.postDelayed(auto,service==null?2200:450);
+        if(access.getAllowed()&&autoEnabled())main.postDelayed(auto,450);
     }
     void probe(int purpose){
-        if(!visible)return;
+        if(!visible||!access.getAllowed()||verifiedSettings()==null)return;
         main.removeCallbacks(auto);main.removeCallbacks(timeout);
         mode=purpose;pending="";
         if(purpose==MANUAL)onCollecting();
@@ -236,7 +283,7 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
                         .putString("releaseNotes",newer?result.notes:null).apply();
                 }
                 Screen page=active.get();
-                if(page==null||!page.visible||page.isFinishing()||page.isDestroyed())return;
+                if(page==null||!page.visible||!page.access.getAllowed()||page.isFinishing()||page.isDestroyed())return;
                 if(requested)page.showRelease(result);
                 page.refreshUpdate();
             });
@@ -294,7 +341,7 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
-        DeviceNames.prepare();
+        DeviceNames.whenIdentified(this,this::checkAccess);
         local=getSharedPreferences("diagnostics",MODE_PRIVATE);
         night=(getResources().getConfiguration().uiMode&48)==32;
         appearance=new Appearance(local,night);
@@ -309,10 +356,18 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
         super.onResume();visible=true;active=new WeakReference<>(this);
         ModuleLog.event("前台页面",getClass().getSimpleName());
         registerReceiver(receiver,new IntentFilter(Protocol.RESPONSE),Context.RECEIVER_EXPORTED);
-        refreshPage();scheduleCheck();
+        checkAccess();
+    }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        // Changing the scope in another window does not necessarily kill the binder.
+        if(focused&&visible&&service!=null){
+            if(access.getAllowed())verifiedSettings();
+            else if(access.getState()==State.SCOPE)checkAccess();
+        }
     }
     @Override protected void onPause(){
-        visible=false;pending="";mode=AUTO;main.removeCallbacksAndMessages(null);
+        visible=false;stopSession();pending="";mode=AUTO;main.removeCallbacksAndMessages(null);
         unregisterReceiver(receiver);super.onPause();
     }
 }

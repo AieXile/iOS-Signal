@@ -94,7 +94,7 @@ internal fun AppBlocklist(panel: Panel, saved: String, onSave: (String) -> Unit)
                 }
             }
         }
-        panel.dialogs.Actions(if (panel.connected) "保存" else "预览") {
+        panel.dialogs.Actions("保存") {
             onSave(selected.sorted().joinToString("\n"))
         }
     }

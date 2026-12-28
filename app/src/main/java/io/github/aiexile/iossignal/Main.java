@@ -1363,6 +1363,18 @@ public final class Main extends XposedModule {
     }
     @Override public void onPackageReady(PackageReadyParam p){
         if(!PKG.equals(p.getPackageName()) || !PKG.equals(Application.getProcessName()) || !ready.compareAndSet(false,true))return;
+        // Read directly in SystemUI. Do not spawn getprop or wait for the settings app at boot.
+        try{
+            Method get=Class.forName("android.os.SystemProperties").getMethod("get",String.class);
+            String version=ColorOs.version(Build.BRAND,Build.MODEL,Build.DISPLAY,key->{
+                try{return (String)get.invoke(null,key);}
+                catch(ReflectiveOperationException e){throw new IllegalStateException(e);}
+            });
+            if(version.isEmpty())return;
+        }catch(RuntimeException|ReflectiveOperationException|LinkageError e){
+            frameworkLog(Log.WARN,"无法确认 ColorOS，已跳过系统界面修改");
+            return;
+        }
         ui=new Handler(Looper.getMainLooper());
         ModuleLog.event("模块","进入 SystemUI "+BuildConfig.VERSION_NAME);
         String entry="SystemUI entry "+BuildConfig.VERSION_NAME+" / API "+Build.VERSION.SDK_INT;

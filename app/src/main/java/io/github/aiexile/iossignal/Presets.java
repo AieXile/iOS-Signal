@@ -51,9 +51,8 @@ final class Presets {
     private boolean readSettings(){
         settings=null;
         try{
-            var s=Screen.service;
-            if(s!=null&&s.getScope().contains(Protocol.SYSTEM)){
-                SharedPreferences prefs=s.getRemotePreferences("icons");
+            SharedPreferences prefs=host.verifiedSettings();
+            if(prefs!=null){
                 current.read(o->prefs.getInt(o.key,o.initial));
                 settings=prefs;
             }
@@ -301,6 +300,7 @@ final class Presets {
         }catch(JSONException|ActivityNotFoundException e){ModuleLog.error("导出预设",e);host.toast("无法导出预设");}
     }
     private void documentResult(int request,int result,Intent data){
+        if(host.verifiedSettings()==null)return;
         if(result!=android.app.Activity.RESULT_OK||data==null||data.getData()==null||(request!=OPEN&&request!=SAVE))return;
         Uri uri=data.getData();
         if(!"content".equals(uri.getScheme())){host.toast("请选择文档文件");return;}
@@ -310,7 +310,7 @@ final class Presets {
                 if(request==OPEN){
                     try(InputStream in=host.getContentResolver().openInputStream(uri)){
                         Preset p=Preset.file(Preset.read(in,Preset.FILE_LIMIT));
-                        host.runOnUiThread(()->{if(!host.isDestroyed())store(p);});
+                        host.runOnUiThread(()->{if(!host.isDestroyed()&&host.verifiedSettings()!=null)store(p);});
                     }
                 }else if(file!=null){
                     try(OutputStream out=host.getContentResolver().openOutputStream(uri,"wt")){
@@ -329,6 +329,7 @@ final class Presets {
         return original==null?snapshot("日常布局","匿名"):snapshot(original.name,original.author);
     }
     boolean publish(Preset preset,Preset original,String title,String by,boolean includeSettings){
+        if(host.verifiedSettings()==null)return false;
         if(uploading||fetching){host.toast("请稍后重试");return false;}
         if(includeSettings&&!settingsSupported){host.toast("请刷新社区后重试");return false;}
         try{
@@ -424,7 +425,7 @@ final class Presets {
         },"UploadPreset").start();
     }
     void sync(){
-        if(fetching||uploading)return;
+        if(fetching||uploading||host.verifiedSettings()==null)return;
         loaded=true;fetching=true;feedError="";render();
         new Thread(()->{
             HttpURLConnection connection=null;

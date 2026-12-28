@@ -323,7 +323,7 @@ internal fun Screen.GlassPage(title: String, state: LazyListState, tabWallpaper:
                     }
                 }
             }
-            if (tabWallpaper == null && !covered) dialogs.Render(wallpaper)
+            if (tabWallpaper == null && !covered && access.allowed) dialogs.Render(wallpaper)
         }
     }
 }

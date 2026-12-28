@@ -7,8 +7,12 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 final class DeviceNames {
-    private static volatile String market="",os="Android "+Build.VERSION.SDK_INT;
-    private static final CompletableFuture<Void> lookup=CompletableFuture.runAsync(()->{
+    private static volatile String market="";
+    private static final CompletableFuture<String> rom=CompletableFuture.supplyAsync(()->
+        ColorOs.version(Build.BRAND,Build.MODEL,Build.DISPLAY,DeviceNames::property))
+        .exceptionally(error->"");
+    private static final CompletableFuture<Void> lookup=rom.thenAcceptAsync(version->{
+        if(version.isEmpty())return;
         for(String key:new String[]{"ro.vendor.oplus.market.name","ro.vendor.oplus.market.enname",
                 "ro.oppo.market.name","ro.product.marketname","ro.product.vendor.marketname"}){
             String value=property(key);
@@ -16,10 +20,6 @@ final class DeviceNames {
                 market=value;break;
             }
         }
-        String version=property("ro.build.version.oplusrom.display");
-        if(version.isEmpty())version=property("ro.build.version.oplusrom").replaceFirst("^[vV]","");
-        if(version.matches("\\d{1,2}(\\.\\d{1,2}){0,2}"))os="ColorOS "+version;
-        else if(Build.VERSION.RELEASE.matches("\\d{1,2}(\\.\\d{1,2}){0,2}"))os="Android "+Build.VERSION.RELEASE;
     });
     private static String property(String key){
         try{
@@ -32,12 +32,15 @@ final class DeviceNames {
         }catch(Exception ignored){}
         return "";
     }
-    static void prepare(){ /* initialize off the UI thread when the first page opens */ }
+    static String colorOs(){return rom.getNow(null);}
+    static void whenIdentified(Activity page,Runnable action){
+        rom.thenRun(()->page.runOnUiThread(action));
+    }
     static void whenReady(Activity page,Runnable action){
         lookup.thenRun(()->page.runOnUiThread(()->{if(!page.isDestroyed()&&!page.isFinishing())action.run();}));
     }
     static String current(){return display(Build.MODEL,market);}
-    static String system(){return os;}
+    static String system(){return "ColorOS "+rom.getNow("");}
     static String display(String model,String hint){
         if("PLZ110".equalsIgnoreCase(model))return "一加 15T";
         if("PMX110".equalsIgnoreCase(model))return "OPPO Find X10 Pro Max";

@@ -47,12 +47,11 @@ internal class ReturnSettings {
                         AdjustSlider(title,display,n,opt.min,opt.max,if (opt == Option.DURATION) 20 else 1,
                             { values[opt] = it }, {
                                 val value = values.getValue(opt)
-                                if (panel.connected) panel.save { putInt(opt.key,value) }
+                                panel.save { putInt(opt.key,value) }
                             })
                     }
                     Action("恢复样式与计时默认值",Modifier.fillMaxWidth()) {
-                        if (panel.connected) panel.save { Option.entries.forEach { remove(it.key) } }
-                        else Option.entries.forEach { values[it] = it.initial }
+                        panel.save { Option.entries.forEach { remove(it.key) } }
                     }
                 }
             }
@@ -64,8 +63,7 @@ internal class ReturnSettings {
                 Entry("应用黑名单",count(excluded)) {
                     panel.dialogs.show {
                         AppBlocklist(panel,excluded) { value ->
-                            if (!panel.connected) excluded = value
-                            else if (!panel.save { putString(ReturnPolicy.BLOCKED,value) }) return@AppBlocklist
+                            if (!panel.save { putString(ReturnPolicy.BLOCKED,value) }) return@AppBlocklist
                             panel.dialogs.close()
                         }
                     }
@@ -84,10 +82,9 @@ internal class ReturnSettings {
             it.isBlank() || ('=' in it && it.substringBefore('=').isNotBlank() && it.substringAfter('=').isNotBlank())
         }
         panel.dialogs.Sheet("应用简称",footer = {
-            panel.dialogs.Actions(if (panel.connected) "保存" else "预览",valid) {
+            panel.dialogs.Actions("保存",valid) {
                 val value = input.trim()
-                if (!panel.connected) names = value
-                else if (!panel.save { putString(ReturnPolicy.ALIASES,value) }) return@Actions
+                if (!panel.save { putString(ReturnPolicy.ALIASES,value) }) return@Actions
                 panel.dialogs.close()
             }
         }) {

@@ -126,6 +126,7 @@ internal class Details : Screen() {
     private var format = Format.TXT
     private var original by mutableStateOf<Uri?>(null)
     private val pickLog = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (verifiedSettings() == null) return@registerForActivityResult
         original = uri?.takeIf { it.scheme == "content" }
     }
     private val export = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -133,6 +134,7 @@ internal class Details : Screen() {
         val source = if (pack == Format.TXT) null else original.also { original = null }
         val text = exportText ?: return@registerForActivityResult
         exportText = null
+        if (verifiedSettings() == null) return@registerForActivityResult
         val uri = result.data?.data ?: return@registerForActivityResult
         if (result.resultCode != RESULT_OK || uri.scheme != "content") return@registerForActivityResult
         if (uri == source) {
@@ -174,6 +176,10 @@ internal class Details : Screen() {
         autoCheck = autoEnabled()
         feedback = if (autoCheck) "正在检查运行状态…" else "已关闭自动检查"
         setContent {
+            if (!access.allowed) {
+                BlockedPage()
+                return@setContent
+            }
             val file = original
             var fileName by remember(file) { mutableStateOf("") }
             LaunchedEffect(file) {
