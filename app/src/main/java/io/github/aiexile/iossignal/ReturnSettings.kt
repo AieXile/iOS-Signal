@@ -70,7 +70,7 @@ internal class ReturnSettings {
                 }
             }
         }
-        item { Note("仅支持能识别来源、同一用户的独立全屏任务。最多逐级返回 8 次。回桌面、锁屏或超时会清空返回链，原任务已结束时不会重新启动。",Modifier.padding(horizontal = 12.dp)) }
+        item { Note("仅支持能识别来源、同一用户的独立全屏任务，小窗不计入。每次显示上一应用，返回后继续显示更早的目标，最多 8 层。回桌面、锁屏或超时会清空返回链，原任务已结束时不会重新启动。",Modifier.padding(horizontal = 12.dp)) }
     }
 
     private fun count(text: String) = text.lineSequence().count { it.isNotBlank() }.let {

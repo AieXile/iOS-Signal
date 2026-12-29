@@ -81,6 +81,34 @@ final class Tuning {
     }
     // Work from the right edge. Every preceding icon inherits the change in occupied width.
     float extra(Option o,int width){return (scale(o)-1f)*width;}
+    // All offsets are leftward from the ROM positions. Keep the right edge
+    // anchored, including when the active SIM is the left of two native slots.
+    static final class NetworkLayout {
+        float wifi,signal,between,total;
+        void set(boolean swap,boolean wifiFirst,float wifiEnd,float wifiWidth,float wifiExtra,
+                 float signalEnd,float signalWidth,float primaryEnd,float scaledSignalWidth,float gap){
+            float signalExtra=scaledSignalWidth-signalWidth;
+            total=signalExtra+wifiExtra+gap;
+            float right=signalEnd;
+            if(swap&&wifiFirst){
+                wifi=wifiEnd-signalEnd;
+                between=wifiWidth+wifiExtra-signalWidth;
+                right=wifiEnd-wifiWidth+signalWidth-wifiExtra-gap;
+            }else if(swap){
+                right=wifiEnd;
+                between=scaledSignalWidth-wifiWidth;
+                wifi=wifiEnd-(signalEnd-signalWidth+wifiWidth)+signalExtra+gap;
+            }else if(wifiFirst){
+                between=signalExtra;
+                wifi=signalExtra+gap;
+            }else{
+                wifi=0;
+                between=wifiExtra;
+                right-=wifiExtra+gap;
+            }
+            signal=primaryEnd-right;
+        }
+    }
     // ColorOS reserves about 6 dp before the bars when the small network
     // label is hidden. Match the 3 dp inset of a normal system icon slot.
     int signalStartTrim(float density){

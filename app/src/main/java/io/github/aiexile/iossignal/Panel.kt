@@ -50,7 +50,8 @@ private val features = mapOf("inside" to Match.BATTERY, APPLE_BATTERY to Match.B
     "arrows" to Match.ARROWS, "merge" to Match.VPN)
 private val defaults = mapOf(AppleFont.RAT.custom to false, AppleFont.BATTERY.custom to false,
     APPLE_RAT to false, APPLE_BATTERY to false, "style" to true, "inside" to false, "hide" to true, "large" to true,
-    "arrows" to true, "merge" to true, AUTO_LOCATION to true, GLYPHS to true, ANIMATE to true,
+    "arrows" to true, "merge" to true, SWAP_WIFI_MOBILE to false, STACK_SIM to true,
+    AUTO_LOCATION to true, GLYPHS to true, ANIMATE to true,
     FOCUS to false, CAPSULES to false, HIDE_APPS to false, NOTIFICATION_SIZE to false,
     IMMERSIVE_NAV to false, ReturnPolicy.ENABLED to false, ReturnPolicy.APPLE to true,
     ReturnPolicy.SETTINGS to true, ReturnPolicy.NOTIFICATIONS to true)
@@ -315,6 +316,11 @@ internal class Panel : Screen() {
                 settingInt(NOTIFICATION_PERCENT,livePercent ?: percent)/100f else 0f
             v.inside = settingBoolean("inside",flags.getValue("inside"))
             v.merge = settingBoolean("merge",flags.getValue("merge"))
+            val os16 = ColorOs.is16(DeviceNames.romVersion())
+            v.separateSims = os16 && !flags.getValue(STACK_SIM)
+            v.stackSims = os16 && flags.getValue(STACK_SIM)
+            v.nativeWifiFirst = os16 && live.state.getBoolean("nativeWifiFirst")
+            v.swapWifi = os16 && flags.getValue(SWAP_WIFI_MOBILE)
             v.arrows = settingBoolean("arrows",flags.getValue("arrows"))
             v.large = settingBoolean("large",flags.getValue("large"))
             fun previewWeight(font: AppleFont) = AppleFont.resolve(
@@ -513,7 +519,7 @@ internal class Panel : Screen() {
                 Divider()
                 Toggle(ANIMATE,"图标切换动画","时钟后的图标切换时淡入淡出")
                 Divider()
-                Toggle(CAPSULES,"彩色时钟胶囊","录屏为红色，通话为绿色，导航为蓝色。部分应用可能无法识别")
+                Toggle(CAPSULES,"彩色时钟胶囊","轻点绿色通话或蓝色导航胶囊，2 秒内再点一次即可返回。红色录屏胶囊仅显示状态")
             }
         }
     }
@@ -556,6 +562,12 @@ internal class Panel : Screen() {
     private fun LazyListScope.networkItems() {
         item {
             GlassCard {
+                if (ColorOs.is16(DeviceNames.romVersion())) {
+                    Toggle(STACK_SIM,"双卡信号堆叠","数据卡显示在上方，另一张卡显示在下方，单卡不受影响")
+                    Divider()
+                    Toggle(SWAP_WIFI_MOBILE,"对调 Wi-Fi 和移动信号","单卡或双卡堆叠时，交换 Wi-Fi 和移动信号的位置")
+                    Divider()
+                }
                 Toggle("hide","隐藏信号角标","隐藏单卡和双卡的制式小字及漫游 R")
                 Divider()
                 Toggle("large","大号网络制式","仅使用移动数据时显示 4G、5G 等制式")

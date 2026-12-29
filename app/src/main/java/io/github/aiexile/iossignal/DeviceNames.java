@@ -8,11 +8,11 @@ import java.util.concurrent.TimeUnit;
 
 final class DeviceNames {
     private static volatile String market="";
-    private static final CompletableFuture<String> rom=CompletableFuture.supplyAsync(()->
-        ColorOs.version(Build.BRAND,Build.MODEL,Build.DISPLAY,DeviceNames::property))
-        .exceptionally(error->"");
-    private static final CompletableFuture<Void> lookup=rom.thenAcceptAsync(version->{
-        if(version.isEmpty())return;
+    private static final CompletableFuture<ColorOs.Firmware> rom=CompletableFuture.supplyAsync(()->
+        ColorOs.identify(Build.BRAND,Build.MODEL,Build.DISPLAY,DeviceNames::property))
+        .exceptionally(error->ColorOs.UNKNOWN);
+    private static final CompletableFuture<Void> lookup=rom.thenAcceptAsync(firmware->{
+        if(firmware.version().isEmpty())return;
         for(String key:new String[]{"ro.vendor.oplus.market.name","ro.vendor.oplus.market.enname",
                 "ro.oppo.market.name","ro.product.marketname","ro.product.vendor.marketname"}){
             String value=property(key);
@@ -32,7 +32,10 @@ final class DeviceNames {
         }catch(Exception ignored){}
         return "";
     }
-    static String colorOs(){return rom.getNow(null);}
+    static String romVersion(){
+        ColorOs.Firmware firmware=rom.getNow(null);
+        return firmware==null?null:firmware.version();
+    }
     static void whenIdentified(Activity page,Runnable action){
         rom.thenRun(()->page.runOnUiThread(action));
     }
@@ -40,7 +43,7 @@ final class DeviceNames {
         lookup.thenRun(()->page.runOnUiThread(()->{if(!page.isDestroyed()&&!page.isFinishing())action.run();}));
     }
     static String current(){return display(Build.MODEL,market);}
-    static String system(){return "ColorOS "+rom.getNow("");}
+    static String system(){return rom.getNow(ColorOs.UNKNOWN).system();}
     static String display(String model,String hint){
         if("PLZ110".equalsIgnoreCase(model))return "一加 15T";
         if("PMX110".equalsIgnoreCase(model))return "OPPO Find X10 Pro Max";

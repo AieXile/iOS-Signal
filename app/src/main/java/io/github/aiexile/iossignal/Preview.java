@@ -15,7 +15,7 @@ final class Preview extends View {
     }
     private final Paint outsidePaint=new Paint(Paint.ANTI_ALIAS_FLAG);
     Tuning model;
-    boolean inside,large,hide,merge,arrows,editing;
+    boolean inside,large,hide,merge,arrows,editing,nativeWifiFirst,swapWifi,separateSims,stackSims;
     boolean builtIn=true,notifications;
     int capsule;
     float notificationScale;
@@ -95,18 +95,6 @@ final class Preview extends View {
         R.drawable.stat_signal_signal_lte_single_2_os17,
         R.drawable.stat_signal_signal_lte_single_3_os17,
         R.drawable.stat_signal_signal_lte_single_4_os17};
-    private static final int[] bars={
-        R.drawable.stat_signal_lte_signal_stacked_primary_0,
-        R.drawable.stat_signal_lte_signal_stacked_primary_1,
-        R.drawable.stat_signal_lte_signal_stacked_primary_2,
-        R.drawable.stat_signal_lte_signal_stacked_primary_3,
-        R.drawable.stat_signal_lte_signal_stacked_primary_4};
-    private static final int[] dots={
-        R.drawable.stat_signal_lte_signal_stacked_secondary_0,
-        R.drawable.stat_signal_lte_signal_stacked_secondary_1,
-        R.drawable.stat_signal_lte_signal_stacked_secondary_2,
-        R.drawable.stat_signal_lte_signal_stacked_secondary_3,
-        R.drawable.stat_signal_lte_signal_stacked_secondary_4};
     private static final int[] wireless={
         R.drawable.stat_signal_wifi_signal_0_os17,
         R.drawable.stat_signal_wifi_signal_1_os17,
@@ -188,10 +176,17 @@ final class Preview extends View {
         float timeWidth=paint.measureText(time);
         float labelGap=big?model.labelInset(100)/100f:0;
         float label=big?model.labelWidth(gen,100)/100f:0;
-        float barsWidth=(hasBars?22:0)+(traffic.isEmpty()?0:7);
+        boolean split=separateSims&&first!=-1&&second!=-1;
+        boolean wifiFirst=nativeWifiFirst!=(swapWifi&&!split);
+        float barsWidth=(split?46:hasBars?22:0)+(traffic.isEmpty()?0:7);
         float end=(barsWidth+label+(small||roaming?5:0))*signal;
         float wifiLeft=end+(end>0?5+model.dp(SIGNAL_WIFI):0);
-        if(showWifi)end=wifiLeft+22*wire;
+        float signalLeft=0;
+        if(showWifi&&hasBars&&wifiFirst){
+            signalLeft=22*wire+wifiLeft-end;
+            wifiLeft=0;
+            end+=signalLeft;
+        }else if(showWifi)end=wifiLeft+22*wire;
         float batteryLeft=end+(end>0?6+model.afterBattery(showWifi,big,1):0);
         float batteryWidth=!inlineCharge()&&charging?44:29.4f;
         String outside=state.getBoolean("percentOut")?battery+"%":"";
@@ -237,19 +232,22 @@ final class Preview extends View {
         for(Drawable d:right){drawBadge(c,d,0,0,14,1);c.translate(16,0);}
         if(vpn&&!combined){mark.draw(c,7,0,1.12f,foreground());c.translate(16,0);}
         paint.setColor(foreground());paint.setStyle(Paint.Style.FILL);
-        int save=c.save();c.scale(signal,signal);
+        int save=c.save();c.translate(signalLeft,0);c.scale(signal,signal);
         if(small||roaming)c.translate(5,0);
         if(hasBars){
-            if(first<0&&second<0)ChargeMark.draw(c,absent,11,0,18);
-            else if(!builtIn){
+            if(split){
+                ChargeMark.draw(c,first<0?absent:level(single,first),11,0,18);
+                ChargeMark.draw(c,second<0?absent:level(single,second),35,0,18);
+            }else if(first<0&&second<0)ChargeMark.draw(c,absent,11,0,18);
+            else if(!builtIn&&!(stackSims&&second!=-1)){
                 for(int i=0;i<4;i++){
                     paint.setAlpha(i<Math.max(0,first)?255:65);
                     c.drawRect(i*5,3-i*3,i*5+3,7,paint);
                 }
                 paint.setAlpha(255);
             }else if(second!=-1){
-                ChargeMark.draw(c,first<0?icon(R.drawable.stat_signal_lte_signal_stacked_primary_noservice):level(bars,first),11,0,18);
-                ChargeMark.draw(c,level(dots,Math.max(0,second)),11,0,18);
+                ChargeMark.draw(c,first<0?icon(R.drawable.stat_signal_lte_signal_stacked_primary_noservice):level(SignalIcons.TOP,first),11,0,18);
+                ChargeMark.draw(c,level(SignalIcons.BOTTOM,Math.max(0,second)),11,0,18);
             }else ChargeMark.draw(c,level(single,first),11,0,18);
         }
         if(small||roaming){
@@ -262,7 +260,7 @@ final class Preview extends View {
         }
         if(!traffic.isEmpty()){
             paint.setTypeface(Typeface.DEFAULT_BOLD);
-            paint.setTextSize(6f);c.drawText(traffic,hasBars?21.6f:0,6,paint);
+            paint.setTextSize(6f);c.drawText(traffic,split?45.6f:hasBars?21.6f:0,6,paint);
         }
         if(big)generation.drawFitted(c,gen,barsWidth+labelGap,label-labelGap,0,1,foreground(),model.labelScale(),marks);
         c.restoreToCount(save);

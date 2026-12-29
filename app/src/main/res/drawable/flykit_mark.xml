@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <!-- Offset the mark slightly to balance the visual weight of the frame and plus. -->
+    <group
+        android:pivotX="16"
+        android:pivotY="16"
+        android:scaleX="0.56"
+        android:scaleY="0.56"
+        android:translateX="0.65">
+        <path
+            android:fillColor="#EB0028"
+            android:pathData="M6 7H16V10H8V11H7V24H8V25H21V24H22V16H25V26H24V27H23V28H6V27H5V26H4V9H5V8H6Z" />
+        <group android:name="plus" android:pivotX="23.5" android:pivotY="8.5">
+            <path
+                android:fillColor="#EB0028"
+                android:pathData="M22 4H25V7H28V10H25V13H22V10H19V7H22Z" />
+        </group>
+        <path
+            android:fillColor="#EB0028"
+            android:pathData="M14 12H16V21H18V23H11V21H13V16H11V14H12V13H14Z" />
+    </group>
+</vector>

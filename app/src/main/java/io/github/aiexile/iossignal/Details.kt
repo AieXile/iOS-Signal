@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
@@ -31,6 +32,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.text.style.TextAlign
+
+// FlyKit 正式发布后再开启。
+private const val SHOW_FLYKIT_RECOMMENDATION = false
 
 internal fun LazyListScope.aboutItems(panel: Panel) {
     item {
@@ -60,6 +64,23 @@ internal fun LazyListScope.aboutItems(panel: Panel) {
                         Modifier.weight(1f), style = androidx.compose.ui.text.TextStyle(
                             colors.accent,13.sp,textAlign = TextAlign.End))
                     Symbol(Art.Next,colors.accent,16.dp)
+                }
+                if (SHOW_FLYKIT_RECOMMENDATION) {
+                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "查看 FlyKit 介绍") {
+                        panel.confirm("FlyKit",
+                            "为 ColorOS 适配 Flyme 的小窗手势以及部分小窗扩展功能。",
+                            "在 GitHub 查看") {
+                            panel.openWebLink("https://github.com/Ayanami684/FlyKit")
+                        }
+                    }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Label("推荐模块",14,colors.sub,modifier = Modifier.weight(1f))
+                        Image(painterResource(R.drawable.flykit_mark), contentDescription = null,
+                            modifier = Modifier.size(22.dp).background(Color.White, RoundedCornerShape(6.dp)),
+                            colorFilter = if (monochrome) ColorFilter.tint(Color.Black) else null)
+                        Label("FlyKit",14,colors.accent)
+                        Symbol(Art.Next,colors.accent,16.dp)
+                    }
                 }
                 Action("检测更新",Modifier.fillMaxWidth(),true) { panel.checkRelease(true) }
             }
@@ -95,7 +116,7 @@ internal fun LazyListScope.aboutItems(panel: Panel) {
             SelectionContainer {
                 Column {
                     val framework = remember(panel.connected) { panel.framework() }
-                    listOf("当前机型" to panel.modelName,"系统版本" to Build.DISPLAY,
+                    listOf("当前机型" to panel.modelName,"识别系统" to DeviceNames.system(),"系统版本" to Build.DISPLAY,
                         "Android" to panel.androidVersion(),"系统界面" to remember { panel.systemVersion() },
                         "框架版本" to framework).forEachIndexed { i,(title, value) ->
                         if (i > 0) Divider()

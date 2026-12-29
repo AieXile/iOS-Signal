@@ -8,6 +8,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Field;
 import android.content.res.Configuration;
 import android.util.TypedValue;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.TextView;
 import java.util.WeakHashMap;
@@ -25,22 +26,43 @@ final class StatusClock {
     private Field statusEnd,headerEnd;
     private int sizeId,measureHits,notificationAreaId,clockFrameId;
     private Resources measuring;
-    private int capsuleColor;
+    final ClockCapsule capsule=new ClockCapsule();
+    private Class<?> statusWindow;
     private boolean canDrawCapsule;
     StatusReturn back;
-    private final Paint fill=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint digits=new Paint(Paint.ANTI_ALIAS_FLAG);
-    void capsule(int color){
-        if(color==capsuleColor)return;
-        capsuleColor=color;
+    void capsule(Protocol.Activity activity,String target){
+        boolean repaint=activity!=capsule.activity;
+        capsule.update(activity,target);
+        if(!repaint)return;
         for(TextView clock:clocks.keySet())if(clock!=null&&supportsBadge(clock)){
+            clocks.get(clock).pill.setEmpty();
             apply(clock);clock.invalidate();
         }
         if(back!=null)back.queueFit();
     }
     int inset(TextView clock){
-        return !CLOCK.paused()&&canDrawCapsule&&capsuleColor!=0&&supportsBadge(clock)&&clock.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR
+        return !CLOCK.paused()&&canDrawCapsule&&capsule.activity.color!=0&&supportsBadge(clock)&&clock.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR
             ?Math.round(clock.getTextSize()*.34f):0;
+    }
+    RectF pill(TextView clock){
+        Original saved=clocks.get(clock);
+        return saved!=null&&inset(clock)>0?saved.pill:null;
+    }
+    Class<?> installTouch(XposedInterface module,ClassLoader loader,ClockIcons icons)throws Exception{
+        if(statusWindow!=null)return statusWindow;
+        Class<?> window=Match.owner(loader,Protocol.SYSTEM+".statusbar.window.StatusBarWindowView");
+        Method dispatch=Match.instance(window,true,"dispatchTouchEvent",boolean.class,MotionEvent.class);
+        module.hook(dispatch).intercept(chain->{
+            // Both targets observe the original coordinates before ColorOS offsets the stream.
+            View root=(View)chain.getThisObject();
+            MotionEvent event=(MotionEvent)chain.getArg(0);
+            if(back!=null)back.observe(root,event);
+            if(capsule.active())try{capsule.touch(root,event,this,icons);}
+            catch(RuntimeException|LinkageError e){capsule.cancel();ModuleLog.error("时钟胶囊点按",e);}
+            return chain.proceed();
+        });
+        return statusWindow=window;
     }
     void installCapsule(XposedInterface module,ClassLoader loader)throws Exception{
         Class<?> type=Match.owner(loader,"com.oplus.systemui.statusbar.widget.StatClock");
@@ -52,7 +74,10 @@ final class StatusClock {
         module.hook(draw).intercept(chain->{
             TextView clock=(TextView)chain.getThisObject();
             Original observed=clocks.get(clock);
-            if(observed!=null)observed.lastDraw=android.os.SystemClock.elapsedRealtime();
+            if(observed!=null){
+                observed.lastDraw=android.os.SystemClock.elapsedRealtime();
+                observed.pill.setEmpty();
+            }
             int pad=inset(clock);
             if(pad<=0||clock.getLayout()==null)return chain.proceed();
             Canvas canvas=(Canvas)chain.getArg(0);
@@ -63,8 +88,8 @@ final class StatusClock {
             float h=Math.min(clock.getHeight(),clock.getTextSize()*1.32f);
             float cy=(clock.getHeight()+clock.getPaddingTop()-clock.getPaddingBottom())*.5f;
             cy=Math.max(h/2,Math.min(clock.getHeight()-h/2,cy));
-            fill.setColor(capsuleColor);
-            canvas.drawRoundRect(x-pad,cy-h/2,end+pad,cy+h/2,h/2,h/2,fill);
+            observed.pill.set(x-pad,cy-h/2,end+pad,cy+h/2);
+            capsule.draw(canvas,clock,observed.pill);
             // Tint the digits in an isolated layer. Keep the adjacent badge and the
             // system's light/dark color state intact, including during transitions.
             int save=canvas.saveLayer(null,null);
@@ -201,7 +226,7 @@ final class StatusClock {
         return out.toString();
     }
     String details(){
-        StringBuilder out=new StringBuilder("时钟现场 · px · 胶囊=").append(capsuleColor!=0);
+        StringBuilder out=new StringBuilder("时钟现场 · px · 胶囊=").append(capsule.activity.color!=0);
         for(var entry:clocks.entrySet()){
             TextView clock=entry.getKey();
             Original saved=entry.getValue();
@@ -227,7 +252,11 @@ final class StatusClock {
         clock.post(()->apply(clock));
         if(!qs)clock.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
             public void onViewAttachedToWindow(View v){if(back!=null)back.attach(clock);}
-            public void onViewDetachedFromWindow(View v){if(back!=null&&back.owns(clock))back.detach();}
+            public void onViewDetachedFromWindow(View v){
+                saved.pill.setEmpty();
+                capsule.detach(clock);
+                if(back!=null&&back.owns(clock))back.detach();
+            }
         });
     }
     void bindReturn(StatusReturn control){
@@ -262,6 +291,7 @@ final class StatusClock {
     }
     int count(){return clocks.size();}
     private static final class Original {
+        final RectF pill=new RectF();
         final Protection.Layout changes=new Protection.Layout(),badgeChanges=new Protection.Layout();
         float size;
         Typeface face,weighted;

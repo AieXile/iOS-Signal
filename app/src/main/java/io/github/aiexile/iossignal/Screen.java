@@ -53,7 +53,7 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
     }
     // Revalidate at the point of use as well as on resume and binder changes.
     final SharedPreferences verifiedSettings(){
-        String version=DeviceNames.colorOs();
+        String version=DeviceNames.romVersion();
         if(version==null){lock(State.CHECKING);return null;}
         if(version.isEmpty()){lock(State.UNSUPPORTED);return null;}
         XposedService s=service;
@@ -223,7 +223,8 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
     String device(){return DeviceNames.current();}
     String androidVersion(){return "Android "+Build.VERSION.RELEASE+" · API "+Build.VERSION.SDK_INT;}
     String environment(){
-        return device()+"  "+Build.DEVICE+"\n"+androidVersion()+"\n系统版本  "+Build.DISPLAY+"\n系统界面  "+systemVersion()+
+        return device()+"  "+Build.DEVICE+"\n"+androidVersion()+"\n识别系统  "+DeviceNames.system()+
+            "\n系统版本  "+Build.DISPLAY+"\n系统界面  "+systemVersion()+
             "\n适配检查  "+(matched<0?"尚未取得接口匹配结果":Match.status(matched))+
             "\n框架  "+framework()+"\n安全补丁  "+Build.VERSION.SECURITY_PATCH+"\n显示密度  "+getResources().getDisplayMetrics().densityDpi+" dpi";
     }
@@ -239,6 +240,8 @@ public abstract class Screen extends androidx.activity.ComponentActivity {
             for(Protocol.ClockSlot slot:Protocol.ClockSlot.values())if((slot.bit&slots)!=0)badges.add(slot.glyph.title);
             return "系统界面  "+scope+"\n内置图标="+p.getBoolean("style",true)+"\n小字隐藏="+p.getBoolean("hide",true)+"  制式大字="+p.getBoolean("large",true)
                 +"\n箭头隐藏="+p.getBoolean("arrows",true)+"  VPN 合并="+p.getBoolean("merge",true)
+                +(ColorOs.is16(DeviceNames.romVersion())?"  双卡堆叠="+p.getBoolean(Protocol.STACK_SIM,true)
+                    +"  对调 Wi-Fi 和移动信号="+p.getBoolean(Protocol.SWAP_WIFI_MOBILE,false):"")
                 +"\n制式苹果字体="+p.getBoolean(Protocol.APPLE_RAT,false)+"  电池苹果字体="+p.getBoolean(Protocol.APPLE_BATTERY,false)
                 +"\n沉浸式横条="+p.getBoolean(Protocol.IMMERSIVE_NAV,false)
                 +"  长度="+p.getInt(Protocol.HANDLE_LENGTH,Protocol.LENGTH_DEFAULT)+" dp"

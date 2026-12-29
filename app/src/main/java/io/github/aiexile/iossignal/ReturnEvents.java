@@ -20,7 +20,7 @@ final class ReturnEvents {
     private final Object manager,observer;
     private final Method register,unregister;
     private final Field extension,target,caller,first,multi,intent;
-    private final Field referrer;
+    private final Field referrer,windowMode;
     private final Deliveries deliveries=new Deliveries();
     private volatile boolean listening;
     private volatile String state="未注册";
@@ -37,6 +37,10 @@ final class ReturnEvents {
         first=info.getField("firstStart");
         multi=info.getField("multiApp");
         intent=info.getField("intent");
+        Field mode=null;
+        try{mode=info.getField("windowMode");}
+        catch(ReflectiveOperationException|SecurityException ignored){}
+        windowMode=mode;
         Field origin=null;
         try{origin=Match.owner(loader,"com.android.internal.content.ReferrerIntent").getField("mReferrer");}
         catch(ReflectiveOperationException|SecurityException|LinkageError ignored){}
@@ -82,6 +86,15 @@ final class ReturnEvents {
         if(id<0||pkg==null||pkg.isEmpty())return;
         String source=extra.getString("launch_source_type","");
         boolean fresh=first.getBoolean(info);
+        String originalCaller=(String)caller.get(info);
+        int mode=windowMode==null?0:windowMode.getInt(info);
+        if(floatingMode(mode,extra.getBoolean("isTaskEmbedded")||extra.getBoolean("outSideScreen"))
+                ||sidebar(fresh?originalCaller:null,source)){
+            state="已忽略小窗";
+            tasks.windowed(id,time);
+            return;
+        }
+        if(mode!=0&&mode!=1)return;
         Intent latest=null;
         if(!fresh)try{latest=extra.getParcelable("key_latest_intent",Intent.class);}
         catch(RuntimeException ignored){}
@@ -98,7 +111,12 @@ final class ReturnEvents {
         String latestCaller=!fresh&&delivered?linkCaller(latest):null;
         boolean newLink=fresh&&linkAction
                 ||delivered&&(linkAction||latestCaller!=null&&!latestCaller.isEmpty()&&!"com.oplus.metis".equals(latestCaller));
-        String by=!fresh&&delivered&&latestCaller!=null?latestCaller:(String)caller.get(info);
+        String by=!fresh&&delivered&&latestCaller!=null?latestCaller:originalCaller;
+        if(delivered&&sidebar(latestCaller,"")){
+            state="已忽略小窗";
+            tasks.windowed(id,time);
+            return;
+        }
         boolean history=launch!=null&&(launch.getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)!=0;
         state="已收到";
         tasks.enter(id,pkg,task->new Launch(fromId,from,task,by,source,fresh,newLink,settings,history,time));
@@ -123,7 +141,7 @@ final class ReturnEvents {
                     Object info=chain.getArg(1);
                     // TRANSIT_OPEN is a new activity. TO_FRONT alone also happens on ordinary switches.
                     if((int)type.invoke(info)==1&&trigger.invoke(info) instanceof ActivityManager.RunningTaskInfo task)
-                        tasks.opened(task.taskId,SystemClock.uptimeMillis());
+                        tasks.opened(task,SystemClock.uptimeMillis());
                 }catch(Exception|LinkageError ignored){}
                 return chain.proceed();
             });

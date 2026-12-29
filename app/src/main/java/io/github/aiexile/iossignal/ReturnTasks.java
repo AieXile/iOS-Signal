@@ -5,6 +5,7 @@ import android.app.KeyguardManager;
 import android.app.TaskInfo;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
@@ -24,13 +25,17 @@ import static io.github.aiexile.iossignal.Protection.Feature.RETURN;
 
 /** Use SystemUI's own task callbacks. Binder queries and app label lookups stay off the UI thread. */
 final class ReturnTasks {
-    record Snapshot(Task top,Map<Integer,String> running,Map<Integer,Page> pages,boolean transientWindow){}
+    record Snapshot(Task top,Map<Integer,String> running,Map<Integer,Page> pages,int floatingId){
+        static Snapshot overlay(int id){return new Snapshot(null,Map.of(),Map.of(),id);}
+    }
+    // During an activity finish the task can briefly have no reported top.
+    static final Snapshot INCOMPLETE=Snapshot.overlay(-1);
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Context context;
     private final ActivityManager manager;
     private final KeyguardManager lock;
     private final PowerManager power;
-    private final Field user,display;
+    private final Field user,display,oplusExtra;
     private final Method type,mode,register,unregister;
     private final int owner;
     private final Object listeners,listener;
@@ -53,6 +58,10 @@ final class ReturnTasks {
         power=context.getSystemService(PowerManager.class);
         user=TaskInfo.class.getField("userId");
         display=TaskInfo.class.getField("displayId");
+        Field extra=null;
+        try{extra=TaskInfo.class.getField("mOplusExtraBundle");}
+        catch(ReflectiveOperationException|SecurityException ignored){}
+        oplusExtra=extra;
         type=TaskInfo.class.getMethod("getActivityType");
         mode=TaskInfo.class.getMethod("getWindowingMode");
         owner=(int)Context.class.getMethod("getUserId").invoke(context);
@@ -139,7 +148,14 @@ final class ReturnTasks {
         String pkg=ReturnPolicy.notificationPackage(key,owner);
         if(pkg!=null)signal(()->history.clicked(pkg,time,true));
     }
-    void opened(int id,long time){signal(()->history.opened(id,time));}
+    void windowed(int id,long time){signal(()->history.windowed(id,time));}
+    void opened(ActivityManager.RunningTaskInfo info,long time)throws ReflectiveOperationException{
+        int id=info.taskId;
+        if(id<0||display.getInt(info)!=0||user.getInt(info)!=owner)return;
+        int winMode=(int)mode.invoke(info);
+        if(floating(info,winMode))windowed(id,time);
+        else if(winMode==1)signal(()->history.opened(id,time));
+    }
     void recents(long time){signal(()->history.recents(time));}
     void enter(int id,String pkg,Function<Task,Launch> event){
         if(transientApp(pkg))return;
@@ -223,6 +239,16 @@ final class ReturnTasks {
     private static boolean transientApp(String pkg){
         return ReturnPolicy.isTransient(pkg);
     }
+    private boolean floating(TaskInfo info,int winMode){
+        if(ReturnPolicy.floatingMode(winMode,false))return true;
+        if(oplusExtra!=null)try{
+            if(oplusExtra.get(info) instanceof Bundle extra)
+                return extra.getBoolean("androidx.activity.HasCaption")
+                    ||extra.containsKey("androidx.flexible.VisualBounds")
+                    ||extra.containsKey("androidx.activity.zoomScaleRect");
+        }catch(IllegalAccessException|RuntimeException ignored){}
+        return false;
+    }
     private static Page page(ActivityManager.RunningTaskInfo task){
         Intent base=task.baseIntent;
         String action=base==null?null:base.getAction();
@@ -238,26 +264,32 @@ final class ReturnTasks {
         Map<Integer,Page> pages=new HashMap<>();
         Task top=null;
         for(var info:manager.getRunningTasks(16)){
-            if(display.getInt(info)!=0)continue;
+            if(display.getInt(info)!=0||!info.isRunning)continue;
             int winMode=(int)mode.invoke(info);
+            if(winMode==2)continue; // PiP does not take focus.
+            if(user.getInt(info)!=owner){
+                if(top==null)return null;
+                continue;
+            }
+            if(floating(info,winMode)){
+                if(top==null)return Snapshot.overlay(info.taskId);
+                continue;
+            }
+            int kind=(int)type.invoke(info);
             if(top==null){
-                // Skip non-running entries and PiP overlays (WINDOWING_MODE_PINNED == 2).
-                if(!info.isRunning||winMode==2)continue;
-                if(user.getInt(info)!=owner||info.topActivity==null)return null;
-                int kind=(int)type.invoke(info);
-                String pkg=info.topActivity.getPackageName();
                 if(kind==2||kind==3)return null; // HOME and recents break the chain.
-                if(transientApp(pkg))return new Snapshot(null,Map.of(),Map.of(),true);
                 if(kind!=1||winMode!=1||info.taskId<0)return null;
+                if(info.topActivity==null)return INCOMPLETE;
+                String pkg=info.topActivity.getPackageName();
+                if(transientApp(pkg))return Snapshot.overlay(-1);
                 top=resolve(info.taskId,pkg);
             }
-            if(info.isRunning&&info.topActivity!=null&&user.getInt(info)==owner
-                    &&(int)type.invoke(info)==1&&winMode==1
+            if(info.topActivity!=null&&kind==1&&winMode==1
                     &&!transientApp(info.topActivity.getPackageName())){
                 running.put(info.taskId,info.topActivity.getPackageName());
                 pages.put(info.taskId,page(info));
             }
         }
-        return top==null?null:new Snapshot(top,running,pages,false);
+        return top==null?INCOMPLETE:new Snapshot(top,running,pages,-1);
     }
 }

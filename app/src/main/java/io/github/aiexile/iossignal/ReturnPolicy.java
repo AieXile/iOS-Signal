@@ -44,6 +44,15 @@ final class ReturnPolicy {
             ||pkg.endsWith(".permissioncontroller")||pkg.endsWith(".intentresolver")
             ||pkg.endsWith(".securitypermission"));
     }
+    // ColorOS reports flexible tasks with a caption as mode 100 in app-enter
+    // callbacks, even when RunningTaskInfo still says fullscreen (1).
+    static boolean floatingMode(int mode,boolean caption){
+        return mode==2||mode==5||mode==100||caption;
+    }
+    static boolean sidebar(String caller,String source){
+        return "com.coloros.smartsidebar".equals(caller)||"com.oplus.smartsidebar".equals(caller)
+            ||source.toLowerCase(java.util.Locale.ROOT).contains("sidebar");
+    }
 
     record Task(int id,String pkg,String title){
         boolean matches(int other,String name){return id==other&&pkg.equals(name);}
@@ -74,7 +83,17 @@ final class ReturnPolicy {
     // An activity's original caller and Intent can survive many unrelated task switches.
     record Launch(int fromId,String from,Task to,String caller,String source,boolean first,
                   boolean newLink,boolean settings,boolean fromHistory,long time){
-        boolean launcher(){return source.startsWith("launcher")||"com.android.launcher".equals(from);}
+        // launch_source_type is stored on the task. A resume can repeat its original
+        // launcherWorkspace value even when only the login activity has finished.
+        boolean fromHome(){return "com.android.launcher".equals(from);}
+        boolean explicitSwitch(){return source.startsWith("launcherRecent")||fromHome();}
+        boolean launcher(){
+            // A fresh link delivered by the exiting app can reuse a task originally
+            // started on the workspace. A plain resume has no such delivery.
+            return fromHome()||source.startsWith("launcher")
+                &&!(source.equals("launcherWorkspace")&&newLink&&from!=null&&from.equals(caller));
+        }
+        boolean interruptsResume(){return fromHome()||first&&launcher();}
         boolean notification(){return source.equals("localnotification")||source.equals("opushnotification");}
         // ColorOS's Fluid Cloud opens a VIEW on behalf of the foreground app. Its
         // caller can be Metis even when the exit activity has already disappeared.
@@ -107,17 +126,42 @@ final class ReturnPolicy {
     private String clickPackage;
     private boolean clickConfirmed;
     private Map<Integer,Page> lastPages=Map.of();
-    private int opening=-1,created=-1;
-    private long openedAt,createdAt,recentsUntil;
+    private enum Window { OPEN, CREATED, FLOATING }
+    private record Hint(Window window,long time){}
+    private final Map<Integer,Hint> hints=new HashMap<>();
+    private int overlay=-1;
+    private long recentsUntil;
     private String detection="等待跳转";
     String detection(){return detection;}
     private boolean inRecents(long time){return recentsUntil>0&&time<=recentsUntil;}
     // A window hint received during recents must not become valid after the veto expires.
-    void opened(int id,long time){if(!inRecents(time)){opening=id;openedAt=time;}}
-    void created(int id,long time){if(!inRecents(time)){created=id;createdAt=time;}}
+    private Window window(int id,long time){
+        Hint hint=hints.get(id);
+        return hint!=null&&time-hint.time<=SIGNAL_MS?hint.window:null;
+    }
+    boolean floating(int id,long time){return id>=0&&(overlay==id||window(id,time)==Window.FLOATING);}
+    void opened(int id,long time){
+        if(!inRecents(time)&&!floating(id,time))hints.put(id,new Hint(Window.OPEN,time));
+    }
+    void created(int id,long time){
+        if(!inRecents(time)&&!floating(id,time))hints.put(id,new Hint(Window.CREATED,time));
+    }
+    void windowed(int id,long time){
+        // A flexible window may keep reporting fullscreen in TaskInfo. Keep the veto
+        // until another foreground task is observed, even after launch hints expire.
+        overlay=id;
+        hints.put(id,new Hint(Window.FLOATING,time));
+        pending.removeIf(event->event.to.id==id||event.fromId==id);
+        if(waiting!=null&&waiting.id==id)waiting=null;
+        clickPackage=null;
+        detection="已忽略小窗";
+    }
+    private void discardLaunchHints(){
+        hints.values().removeIf(hint->hint.window!=Window.FLOATING);
+    }
     void recents(long time){
         recentsUntil=time+SIGNAL_MS;
-        opening=created=-1;
+        discardLaunchHints();
         if(time>=clickTime)clickPackage=null;
     }
     private boolean showSettings=true,showNotifications=true;
@@ -175,10 +219,11 @@ final class ReturnPolicy {
     private boolean excluded(Task t){return t!=null&&(blocked.contains(t.pkg)||blocked.contains(t.title));}
     Task current(){return current;}
     Task previous(){return returning!=null||path.isEmpty()?null:path.get(path.size()-1).task;}
+    int depth(){return path.size();}
     void clear(){
         current=returning=waiting=null;
         path.clear();pending.clear();clickPackage=null;
-        lastPages=Map.of();opening=created=-1;recentsUntil=0;
+        lastPages=Map.of();hints.clear();overlay=-1;recentsUntil=0;
     }
     // The prompt's timer belongs only to the confirmed chain. A new launch can already be in flight.
     void dismiss(){path.clear();}
@@ -196,13 +241,14 @@ final class ReturnPolicy {
         clickPackage=pkg;clickTime=time;
     }
     void enter(Launch launch){
+        if(floating(launch.to.id,launch.time)||floating(launch.fromId,launch.time))return;
         if(pending.size()==LIMIT)pending.remove(0);
         pending.add(launch);
     }
     void beginReturn(long time){
         returning=previous();
         pending.clear();waiting=null;clickPackage=null;
-        opening=created=-1;recentsUntil=0;
+        discardLaunchHints();recentsUntil=0;
         deadline=time+1500;
     }
     private boolean allowed(Scene scene){
@@ -223,7 +269,7 @@ final class ReturnPolicy {
     private Scene classify(Task next,Launch launch,Page page,long time){
         long at=launch==null?time:launch.time;
         if(current==null||current.id==next.id||current.pkg.equals(next.pkg)
-                ||launch!=null&&(launch.source.startsWith("launcherRecent")||"com.android.launcher".equals(launch.from))){
+                ||launch!=null&&launch.explicitSwitch()){
             detection="普通切换";
             return Scene.NONE;
         }
@@ -257,14 +303,31 @@ final class ReturnPolicy {
         boolean grew=page!=null&&old!=null&&page.depth>old.depth;
         boolean changed=page!=null&&old!=null&&page.component!=old.component&&page.depth>=old.depth;
         boolean added=page!=null&&old==null&&!lastPages.isEmpty()&&!page.history&&(page.link||page.settings);
-        boolean newTask=next.id==created&&time-createdAt<=SIGNAL_MS;
-        boolean open=next.id==opening&&time-openedAt<=SIGNAL_MS;
+        Window hint=window(next.id,time);
+        boolean newTask=hint==Window.CREATED,open=hint==Window.OPEN;
         if(!newTask&&!open&&!grew&&!changed&&!added){
             detection="未检测到新页面";
             return Scene.NONE;
         }
         detection=newTask?"任务创建":open?"窗口打开":"任务页面变化";
         return destination(next,launch!=null&&launch.settings||page!=null&&page.settings);
+    }
+    // No new launch is required when the same app changes tasks, or when finishing
+    // the top activity reveals the exact previous task. Never infer a return by label.
+    private boolean resume(Task next,Launch launch,Map<Integer,String> running,long time){
+        if(current==null||path.isEmpty()||excluded(next)||!next.pkg.equals(running.get(next.id))
+                ||inRecents(time)||launch!=null&&(launch.explicitSwitch()||launch.launcher()&&launch.first))
+            return false;
+        if(current.pkg.equals(next.pkg)){
+            detection="应用内切换";
+        }else if(previous().matches(next.id,next.pkg)&&!next.pkg.equals(clickPackage)
+                &&(launch==null||!launch.notification()&&!launch.first&&!launch.newLink)){
+            path.remove(path.size()-1);
+            detection="逐级返回";
+        }else return false;
+        current=next;
+        clickPackage=null;
+        return true;
     }
     private void advance(Task next,Scene scene,Map<Integer,String> running){
         clickPackage=null;recentsUntil=0;
@@ -284,27 +347,73 @@ final class ReturnPolicy {
         }
         current=next;
     }
+    private int lastEnter(Task task){
+        for(int i=pending.size()-1;i>=0;i--)
+            if(pending.get(i).to.matches(task.id,task.pkg))return i;
+        return -1;
+    }
+    // The last callback can arrive before the notification click or task transition.
+    // An intermediate task has already left the foreground, so never wait for it.
+    private boolean replay(int end,Map<Integer,String> running,Map<Integer,Page> pages,long time,boolean wait){
+        boolean moved=false;
+        for(int i=0;i<=end;i++){
+            Launch event=pending.get(i);
+            Task next=event.to;
+            if(current==null)current=next;
+            else if(current.matches(next.id,next.pkg)){
+                if(event.fromHome()||event.launcher()&&inRecents(event.time))path.clear();
+            }else{
+                if(!resume(next,event,running,time)){
+                    Scene scene=classify(next,event,pages.get(next.id),time);
+                    if(wait&&!moved&&i==end&&scene==Scene.NONE&&!event.launcher()&&!event.fromHistory
+                            &&!pages.isEmpty()&&awaitSignals(next,time))return false;
+                    advance(next,scene,running);
+                }
+                moved=true;
+            }
+            hints.remove(next.id);
+        }
+        pending.subList(0,end+1).clear();
+        return true;
+    }
     // Returns false while a task sample and ColorOS's independent enter callback are converging.
     boolean observe(Task now,Map<Integer,String> running,long time){
         return observe(now,running,Map.of(),time);
     }
     boolean observe(Task now,Map<Integer,String> running,Map<Integer,Page> pages,long time){
-        if(now==null||excluded(now)){clear();return true;}
+        if(now==null){clear();return true;}
+        hints.values().removeIf(hint->time-hint.time>SIGNAL_MS);
+        if(floating(now.id,time))return true;
+        overlay=-1;
+        if(excluded(now)){clear();return true;}
         pending.removeIf(event->time-event.time>SIGNAL_MS);
         if(time-clickTime>SIGNAL_MS)clickPackage=null;
-        int end=-1;
-        for(int i=pending.size()-1;i>=0;i--){
-            if(pending.get(i).to.matches(now.id,now.pkg)){end=i;break;}
+        int end=lastEnter(now);
+        // The next app may be on top before the previous 160 ms confirmation finishes.
+        // Preserve a sampled intermediate task only if it is live and has launch evidence.
+        if(waiting!=null&&current!=null&&!waiting.matches(now.id,now.pkg)){
+            Task middle=waiting;
+            waiting=null;
+            if(current.matches(now.id,now.pkg)){
+                if(!current.pkg.equals(middle.pkg))path.clear();
+            }else if(middle.pkg.equals(running.get(middle.id))){
+                int index=lastEnter(middle);
+                if(index<0){
+                    if(!resume(middle,null,running,time))
+                        advance(middle,classify(middle,null,pages.get(middle.id),time),running);
+                    hints.remove(middle.id);
+                }else if(end<0)replay(index,running,pages,time,false);
+            }
         }
-        // We saw a different foreground task while waiting for a launch that never arrived.
-        if(waiting!=null&&current!=null&&current.matches(now.id,now.pkg))path.clear();
         if(returning!=null){
             if(returning.matches(now.id,now.pkg)){
                 // A matching top alone is insufficient after a detour through recents or another app.
+                if(inRecents(time))path.clear();
                 for(int i=0;i<=end;i++){
                     Launch event=pending.get(i);
-                    if(event.launcher()||!event.to.matches(now.id,now.pkg)){path.clear();break;}
+                    if(event.interruptsResume()||!event.to.matches(now.id,now.pkg)){path.clear();break;}
                 }
+                if(end>=0)pending.subList(0,end+1).clear();
                 if(!path.isEmpty())path.remove(path.size()-1);
                 returning=null;
             }else if(current.matches(now.id,now.pkg)&&time<deadline)return false;
@@ -316,27 +425,13 @@ final class ReturnPolicy {
         }else if(end>=0){
             // Replay confirmed transitions even when the final top equals the initial top,
             // or both app enters beat the first task sample after leaving HOME.
-            boolean moved=false;
-            for(int i=0;i<=end;i++){
-                Launch event=pending.get(i);
-                if(current==null)current=event.to;
-                else if(!event.to.matches(current.id,current.pkg)){
-                    Scene scene=classify(event.to,event,pages.get(event.to.id),time);
-                    if(!moved&&i==end&&scene==Scene.NONE&&!event.launcher()&&!event.fromHistory
-                            &&!pages.isEmpty()&&awaitSignals(now,time))return false;
-                    advance(event.to,scene,running);
-                    moved=true;
-                }
-                else if(event.launcher())path.clear();
-            }
+            if(!replay(end,running,pages,time,true))return false;
         }else if(current!=null&&!current.matches(now.id,now.pkg)){
             if(awaitSignals(now,time))return false;
-            advance(now,classify(now,null,pages.get(now.id),time),running);
+            if(!resume(now,null,running,time))advance(now,classify(now,null,pages.get(now.id),time),running);
             pending.clear();
         }
-        if(end>=0)pending.subList(0,end+1).clear();
-        if(opening==now.id)opening=-1;
-        if(created==now.id)created=-1;
+        hints.remove(now.id);
         lastPages=pages;
         waiting=null;current=now;
         prune(running);
@@ -361,9 +456,10 @@ final class ReturnPolicy {
         private boolean armed;
         void down(float x,float y,long time){this.x=x;this.y=y;start=time;armed=true;}
         void cancel(){armed=false;}
-        void move(float x,float y,float slop){
+        boolean move(float x,float y,float slop){
             float dx=x-this.x,dy=y-this.y;
             if(dx*dx+dy*dy>slop*slop)cancel();
+            return armed;
         }
         boolean up(float x,float y,float slop,long time,int limit){
             move(x,y,slop);

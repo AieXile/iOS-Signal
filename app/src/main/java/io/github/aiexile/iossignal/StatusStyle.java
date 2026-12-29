@@ -123,15 +123,13 @@ final class StatusStyle {
             alias(host,name,R.drawable.stat_signal_signal_null_lte);
         alias(host,"stat_signal_soft_signal_stacked_primary_noservice",R.drawable.stat_signal_lte_signal_stacked_primary_noservice);
         int[] single={R.drawable.stat_signal_signal_lte_single_0_os17,R.drawable.stat_signal_signal_lte_single_1_os17,R.drawable.stat_signal_signal_lte_single_2_os17,R.drawable.stat_signal_signal_lte_single_3_os17,R.drawable.stat_signal_signal_lte_single_4_os17};
-        int[] top={R.drawable.stat_signal_lte_signal_stacked_primary_0,R.drawable.stat_signal_lte_signal_stacked_primary_1,R.drawable.stat_signal_lte_signal_stacked_primary_2,R.drawable.stat_signal_lte_signal_stacked_primary_3,R.drawable.stat_signal_lte_signal_stacked_primary_4};
-        int[] bottom={R.drawable.stat_signal_lte_signal_stacked_secondary_0,R.drawable.stat_signal_lte_signal_stacked_secondary_1,R.drawable.stat_signal_lte_signal_stacked_secondary_2,R.drawable.stat_signal_lte_signal_stacked_secondary_3,R.drawable.stat_signal_lte_signal_stacked_secondary_4};
         int[] wifi={R.drawable.stat_signal_wifi_signal_0_os17,R.drawable.stat_signal_wifi_signal_1_os17,R.drawable.stat_signal_wifi_signal_2_os17,R.drawable.stat_signal_wifi_signal_3_os17,R.drawable.stat_signal_wifi_signal_4_os17};
         for(int n=0;n<=4;n++){
             alias(host,"stat_signal_signal_lte_single_"+n,single[n]);
             alias(host,"stat_signal_wifi_signal_"+n,wifi[n]);
-            alias(host,"stat_signal_soft_signal_stacked_primary_"+n,top[n]);
-            alias(host,"stat_signal_"+(n==0?"single":"signal")+"_stacked_novoice_"+n,top[n]);
-            alias(host,"stat_signal_single_stacked_novoice_secondary_"+n,bottom[n]);
+            alias(host,"stat_signal_soft_signal_stacked_primary_"+n,SignalIcons.TOP[n]);
+            alias(host,"stat_signal_"+(n==0?"single":"signal")+"_stacked_novoice_"+n,SignalIcons.TOP[n]);
+            alias(host,"stat_signal_single_stacked_novoice_secondary_"+n,SignalIcons.BOTTOM[n]);
             for(String suffix:new String[]{"","_os17"}){
                 alias(host,"stat_signal_soft_signal_"+n+suffix,single[n]);
                 alias(host,"stat_signal_"+(n==0?"single":"signal")+"_novoice_"+n+suffix,single[n]);

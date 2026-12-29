@@ -14,13 +14,15 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collection;
 import java.util.Map;
+import java.util.Objects;
 import io.github.aiexile.iossignal.Protocol.Symbol;
 import io.github.aiexile.iossignal.Protocol.Activity;
 
-/** Read current SystemUI models on changes. Never inspect notification text or intents. */
+/** Keep only notification keys. Resolve the live entry again on a confirmed tap. */
 final class ClockEvents {
     private final Runnable changed;
-    private boolean capsules,modes,recording,game,recordNotice,call,navigation,driving;
+    private boolean capsules,modes,recording,game,recordNotice,driving;
+    private String call,navigation;
     private Symbol zen=Symbol.NONE;
     private WeakReference<Object> collection=new WeakReference<>(null);
     private Method all,sbn;
@@ -65,8 +67,9 @@ final class ClockEvents {
         }catch(RuntimeException ignored){ModuleLog.error("录屏监听",ignored);}
     }
     Activity activity(){
-        return capsules?Activity.choose(recording||Activity.recorder(recorderState,recordNotice),call,navigation):Activity.NONE;
+        return capsules?Activity.choose(recording||Activity.recorder(recorderState,recordNotice),call!=null,navigation!=null):Activity.NONE;
     }
+    String target(){return activity().target(call,navigation);}
     Symbol focus(){return driving?Symbol.CAR:game?Symbol.GAME:zen;}
     private void update(Runnable action){
         if(Looper.myLooper()!=Looper.getMainLooper()){
@@ -75,9 +78,10 @@ final class ClockEvents {
         }
         try{
             Activity before=activity();
+            String key=target();
             Symbol previous=focus();
             action.run();
-            if(before!=activity()||modes&&previous!=focus())changed.run();
+            if(before!=activity()||!Objects.equals(key,target())||modes&&previous!=focus())changed.run();
         }catch(RuntimeException ignored){ModuleLog.error("录屏状态",ignored);}
     }
 
@@ -148,8 +152,17 @@ final class ClockEvents {
             return result;
         });
     }
-    private void readNotices(){
-        boolean red=false,green=false,blue=false,car=false;
+    StatusBarNotification resolveTarget(Activity expected,String key){
+        if(key==null||expected!=activity()||!key.equals(target()))return null;
+        Symbol previous=focus();
+        StatusBarNotification item=readNotices();
+        boolean same=expected==activity()&&key.equals(target());
+        if(!same||modes&&previous!=focus())changed.run();
+        return same?item:null;
+    }
+    private StatusBarNotification readNotices(){
+        boolean red=false,car=false;
+        StatusBarNotification green=null,blue=null;
         Object model=collection.get();
         if((capsules||modes)&&model!=null)try{
             for(Object entry:(Collection<?>)all.invoke(model)){
@@ -160,12 +173,17 @@ final class ClockEvents {
                 if("com.oplus.ocar".equals(pkg)&&"smart_drive_channel".equals(n.getChannelId()))car=true;
                 if(!item.isOngoing())continue;
                 red|="com.oplus.screenrecorder".equals(pkg)||"com.coloros.screenrecorder".equals(pkg);
-                green|=Notification.CATEGORY_CALL.equals(n.category);
-                blue|=Notification.CATEGORY_NAVIGATION.equals(n.category);
+                if(capsules&&Notification.CATEGORY_CALL.equals(n.category)
+                        &&(green==null||item.getPostTime()>green.getPostTime()))green=item;
+                if(capsules&&Notification.CATEGORY_NAVIGATION.equals(n.category)
+                        &&(blue==null||item.getPostTime()>blue.getPostTime()))blue=item;
                 car|="com.oplus.smartdrive".equals(pkg)||"com.realme.smartdrive".equals(pkg)
                     ||"com.coloros.smartdrive".equals(pkg);
             }
-        }catch(ReflectiveOperationException|RuntimeException ignored){ModuleLog.error("通知状态",ignored);return;}
-        recordNotice=red;call=green;navigation=blue;driving=car;
+        }catch(ReflectiveOperationException|RuntimeException ignored){ModuleLog.error("通知状态",ignored);return null;}
+        recordNotice=red;driving=car;
+        call=green==null?null:green.getKey();
+        navigation=blue==null?null:blue.getKey();
+        return green!=null?green:blue;
     }
 }

@@ -20,7 +20,7 @@ public final class Main extends XposedModule {
     private StartupLog startup;
     private final StringJoiner skipped=new StringJoiner(", ");
     private StatusStyle style;
-    private boolean styleEnabled;
+    private boolean styleEnabled,colorOs16;
     private final Map<String,String> hooks=new LinkedHashMap<>();
     private volatile boolean arrowsSeen;
     private boolean initialized, textHook, arrowHook, wifiHook, vpnHook, mobileHook;
@@ -32,7 +32,8 @@ public final class Main extends XposedModule {
     private final ClockIcons clockIcons=new ClockIcons(clocks);
     private StatusReturn statusReturn;
     private Runnable refreshReturn;
-    private final IconLayout icons=new IconLayout(tuning,this::hasLabel,()->style!=null&&!Protection.Feature.STYLE.paused()&&this.hide);
+    private final SimStack sims=new SimStack(plain,this::getModuleApplicationInfo);
+    private final IconLayout icons=new IconLayout(tuning,this::hasLabel,()->style!=null&&!Protection.Feature.STYLE.paused()&&this.hide,sims);
     private boolean hasLabel(ViewGroup host){
         PlainMobile.Row row=plain.row(host);
         return row!=null?row.drawn:mobileViews.contains(host)&&largeOnRow(host);
@@ -105,6 +106,7 @@ public final class Main extends XposedModule {
             Intent response=new Intent(Protocol.PREVIEW).setPackage(Protocol.APP).putExtra(Protocol.SESSION,token)
                 .putExtra(Protection.NOTICE,Protection.notice()).putExtra(Protection.PID,android.os.Process.myPid())
                 .putExtra("wifi",wifi).putExtra("vpn",vpn).putExtra("cell",cell);
+            if(colorOs16)response.putExtra("nativeWifiFirst",icons.nativeWifiFirst());
             String label=Protection.Feature.PLAIN.paused()?"":plain.visibleNetwork();
             response.putExtra("rat",label.isEmpty()?rat:label);
             if(batteryHook)try{battery.preview(response);}catch(Throwable ignored){ModuleLog.error("电池预览",ignored);}
@@ -284,7 +286,8 @@ public final class Main extends XposedModule {
             clocks.refresh();
             clockIcons.refresh(prefs);
             if(statusReturn!=null)statusReturn.queueFit();
-            icons.refresh();
+            icons.refresh(colorOs16&&prefs.getBoolean(Protocol.SWAP_WIFI_MOBILE,false),
+                colorOs16&&prefs.getBoolean(Protocol.STACK_SIM,true));
             if(batteryHook)battery.settings(inside,batteryWeight);
             if(arrowState!=null)try{writeState.invoke(arrowState,Boolean.valueOf(arrows));}catch(Throwable e){warn("箭头设置",e);}
             updateMobiles();
@@ -375,6 +378,7 @@ public final class Main extends XposedModule {
     private boolean showLarge(){return largeBlock()==null;}
     private void setupPlain(ClassLoader cl)throws Exception{
         Class<?> type=Match.owner(cl,"com.oplus.systemui.statusbar.phone.signal.widget.OplusModernStatusBarMobileView").asSubclass(ViewGroup.class);
+        if(colorOs16)sims.resolve(type);
         Method draw=Match.instance(type,true,"dispatchDraw",void.class,Canvas.class);
         hook(draw).intercept(chain->{
             PlainMobile.Row row=null;
@@ -389,9 +393,10 @@ public final class Main extends XposedModule {
         });
     }
     private void setupPlainModel(ClassLoader cl)throws Exception{
+        if(colorOs16)setupImageModel(cl);
         Class<?> owner;
         try{owner=Match.owner(cl,"com.oplus.systemui.statusbar.pipeline.mobile.ui.view.OplusStatusBarMobileViewBinder$Os17Binding");}
-        catch(ClassNotFoundException legacy){setupImageModel(cl);return;}
+        catch(ClassNotFoundException legacy){if(!colorOs16)setupImageModel(cl);return;}
         Class<?> model=Match.owner(cl,PKG+".statusbar.pipeline.mobile.domain.model.OplusNetworkTypeTextModel");
         Method bind=Match.instance(owner,true,"bindNetworkTypeText",void.class,model);
         Method getter=model.getMethod("getNetworkTypeText");
@@ -412,7 +417,7 @@ public final class Main extends XposedModule {
             return result;
         });
     }
-    private int typeId,aloneId;
+    private int typeId,aloneId,barsId;
     private void setupImageModel(ClassLoader cl)throws Exception{
         Class<?> binder=Match.owner(cl,PKG+".common.ui.binder.IconViewBinder");
         Class<?> icon=Match.owner(cl,PKG+".common.shared.model.Icon");
@@ -427,14 +432,18 @@ public final class Main extends XposedModule {
             if(typeId==0){
                 typeId=r.getIdentifier("mobile_type","id",PKG);
                 aloneId=r.getIdentifier("mobile_type_alone","id",PKG);
+                if(colorOs16)barsId=r.getIdentifier("mobile_signal","id",PKG);
             }
-            if(image.getId()==0||image.getId()!=typeId&&image.getId()!=aloneId)return result;
+            if(image.getId()==0||image.getId()!=typeId&&image.getId()!=aloneId&&image.getId()!=barsId)return result;
             try{
                 Object model=chain.getArg(0);
                 int id=resource.isInstance(model)?(int)res.invoke(model):0;
-                plain.model(image,id==0?"":Protocol.imageLabel(r.getResourceEntryName(id)));
+                String name=id==0?"":r.getResourceEntryName(id);
+                if(image.getId()==barsId)sims.bound(image,Protocol.signalLevel(name));
+                else plain.model(image,Protocol.imageLabel(name));
             }catch(ReflectiveOperationException|RuntimeException e){
-                plain.model(image,"");
+                if(image.getId()==barsId)sims.bound(image,-1);
+                else plain.model(image,"");
                 ModuleLog.error("图片制式绑定",e);
             }
             return result;
@@ -1371,8 +1380,9 @@ public final class Main extends XposedModule {
                 catch(ReflectiveOperationException e){throw new IllegalStateException(e);}
             });
             if(version.isEmpty())return;
+            colorOs16=ColorOs.is16(version);
         }catch(RuntimeException|ReflectiveOperationException|LinkageError e){
-            frameworkLog(Log.WARN,"无法确认 ColorOS，已跳过系统界面修改");
+            frameworkLog(Log.WARN,"无法识别系统版本，已跳过系统界面修改");
             return;
         }
         ui=new Handler(Looper.getMainLooper());
@@ -1387,7 +1397,9 @@ public final class Main extends XposedModule {
             channel.registerOnSharedPreferenceChangeListener(commands);
         }catch(Throwable e){channel=null;warn("诊断注册",e);}
         ClassLoader cl=p.getClassLoader();
-        watch=new NetworkWatch(ui,this::networkChanged);
+        watch=new NetworkWatch(ui,this::networkChanged,colorOs16?()->{
+            if(sims.sample())ui.post(icons::invalidateSims);
+        }:null);
         Context app=null;
         try{
             app=(Application)Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null);
@@ -1478,7 +1490,8 @@ public final class Main extends XposedModule {
             install("时钟后图标",cl,loader->clockIcons.installStatus(this,loader));
             install("锁屏隐藏时钟后图标",cl,loader->clockIcons.installKeyguard(this,loader,this::onUnlock));
             install("定位自动补位",cl,loader->clockIcons.installLocation(this,loader));
-            install("时钟胶囊",cl,loader->clocks.installCapsule(this,loader));
+            if(install("时钟胶囊",cl,loader->clocks.installCapsule(this,loader)))
+                install("时钟胶囊点按",cl,loader->clocks.installTouch(this,loader,clockIcons));
             refreshReturn=()->{
                 try{
                     if(statusReturn==null&&prefs.getBoolean(ReturnPolicy.ENABLED,false)){

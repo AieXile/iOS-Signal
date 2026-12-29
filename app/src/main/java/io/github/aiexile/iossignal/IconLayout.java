@@ -19,10 +19,13 @@ final class IconLayout {
     private final Map<ViewGroup,WeakReference<Row>> rows=new WeakHashMap<>();
     private Method visible,slot;
     private Class<?> wifi,mobile,stacked;
-    IconLayout(Tuning tuning,Predicate<ViewGroup> label,BooleanSupplier trimSignal){
+    private boolean swapWifiMobile,stackSims;
+    private final SimStack sims;
+    IconLayout(Tuning tuning,Predicate<ViewGroup> label,BooleanSupplier trimSignal,SimStack sims){
+        this.sims=sims;
         this.tuning=tuning;this.label=label;this.trimSignal=trimSignal;
     }
-    boolean enabled(){return !ICONS.paused()&&(trimSignal.getAsBoolean()||tuning.customIcons());}
+    boolean enabled(){return !ICONS.paused()&&(stackSims||swapWifiMobile||trimSignal.getAsBoolean()||tuning.customIcons());}
     void resolve(ClassLoader cl)throws Exception{
         Class<?> icon=Class.forName(Protocol.SYSTEM+".statusbar.StatusIconDisplayable",false,cl);
         visible=icon.getMethod("getVisibleState");
@@ -95,7 +98,29 @@ final class IconLayout {
         }
         return null;
     }
-    void refresh(){
+    // Preview samples the ROM's child order even when all adjustments are off.
+    boolean nativeWifiFirst(){
+        for(WeakReference<Row> ref:rows.values()){
+            Row row=ref.get();
+            if(row==null||!row.statusBar||!row.container.isAttachedToWindow())continue;
+            for(int i=0;i<row.container.getChildCount();i++){
+                View child=row.container.getChildAt(i);
+                if(wifi.isInstance(child))return true;
+                if(mobile.isInstance(child))return false;
+            }
+        }
+        return false;
+    }
+    void invalidateSims(){
+        if(!stackSims)return;
+        for(WeakReference<Row> ref:rows.values()){
+            Row row=ref.get();
+            if(row!=null&&row.listening)row.container.invalidate();
+        }
+    }
+    void refresh(boolean swapWifiMobile,boolean stackSims){
+        this.stackSims=stackSims;
+        this.swapWifiMobile=swapWifiMobile;
         for(WeakReference<Row> ref:rows.values()){
             Row row=ref.get();
             if(row!=null)row.refresh();
@@ -147,6 +172,8 @@ final class IconLayout {
         final View meter,end,dynamic;
         final boolean statusBar;
         final Translation group=new Translation(),overlay=new Translation();
+        final Tuning.NetworkLayout network=new Tuning.NetworkLayout();
+        final SimStack.Pair pair=sims.new Pair();
         final Map<View,Transform> applied=new WeakHashMap<>();
         int margin,frame;
         boolean listening,restoreClip;
@@ -179,9 +206,10 @@ final class IconLayout {
             if(!enabled()){stop();return;}
             if(!container.isAttachedToWindow())return;
             // The default correction only moves icons inward.
-            if(tuning.customSlots()&&container.getClipChildren()){
+            boolean adjust=stackSims||swapWifiMobile||tuning.customSlots();
+            if(adjust&&container.getClipChildren()){
                 container.setClipChildren(false);restoreClip=true;
-            }else if(!tuning.customSlots()&&restoreClip){
+            }else if(!adjust&&restoreClip){
                 container.setClipChildren(true);restoreClip=false;
             }
             if(!listening){
@@ -195,6 +223,7 @@ final class IconLayout {
                 container.getViewTreeObserver().removeOnPreDrawListener(this);
             if(restoreClip){container.setClipChildren(true);restoreClip=false;}
             listening=false;
+            pair.clear();
             moveRow(0,0);
             applied.forEach((view,t)->t.update(view,1,0));
             applied.clear();reserve(0);
@@ -217,6 +246,29 @@ final class IconLayout {
         boolean shown(View view)throws Exception{
             return view.getVisibility()==View.VISIBLE&&view.getWidth()>0&&(int)visible.invoke(view)==0;
         }
+        float placeNetwork(float offset,float density,ViewGroup primary,ViewGroup right,
+                           int first,int last,View wlan,int wifiIndex){
+            boolean wifiFirst=wlan!=null&&wifiIndex<first;
+            boolean swap=swapWifiMobile&&wlan!=null;
+            int start=wifiFirst?wifiIndex:first;
+            int end=Math.max(last,wifiIndex);
+            int trim=start>0&&trimSignal.getAsBoolean()&&wifiFirst==swap?tuning.signalStartTrim(density):0;
+            float signalEnd=right.getX()+right.getWidth();
+            float span=signalEnd-container.getChildAt(first).getX();
+            float scale=tuning.scale(SIGNAL);
+            network.set(swap,wifiFirst,wlan==null?0:wlan.getX()+wlan.getWidth(),
+                wlan==null?0:wlan.getWidth(),wlan==null?0:tuning.extra(WIFI,wlan.getWidth()),
+                signalEnd,span,primary.getX()+primary.getWidth(),primary.getWidth()*scale,
+                wlan==null?0:tuning.dp(SIGNAL_WIFI)*density);
+            place(primary,scale,offset+network.signal);
+            if(wlan!=null)place(wlan,tuning.scale(WIFI),offset+network.wifi);
+            for(int i=0;i<container.getChildCount();i++){
+                View v=container.getChildAt(i);
+                if(v==wlan||i>=first&&i<=last||v.getVisibility()!=View.VISIBLE||v.getWidth()==0)continue;
+                place(v,1,offset+(i<start?network.total-trim:i>end?0:network.between));
+            }
+            return offset+network.total;
+        }
         public boolean onPreDraw(){
             try{
                 if(ICONS.paused()||container.getLayoutDirection()!=View.LAYOUT_DIRECTION_LTR||!sameRow()){
@@ -229,39 +281,55 @@ final class IconLayout {
                 if(container.getWidth()==0)return true;
                 frame++;
                 ViewGroup signal=null;
-                int firstSignal=-1;
+                int firstSignal=-1,lastSignal=-1,wifiIndex=-1;
+                int count=0;
                 View wlan=null;
                 for(int i=0;i<container.getChildCount();i++){
                     View child=container.getChildAt(i);
-                    if(wifi.isInstance(child)&&shown(child))wlan=child;
+                    if(wifi.isInstance(child)&&shown(child)){wlan=child;wifiIndex=i;}
                     if(child instanceof ViewGroup group&&(mobile.isInstance(child)||
                         stacked!=null&&stacked.isInstance(child)&&"stacked_mobile".equals(slot.invoke(child)))&&shown(child)){
                         if(firstSignal<0)firstSignal=i;
+                        lastSignal=i;
+                        count++;
                         signal=group;
                     }
                 }
+                ViewGroup primary=null;
+                if(stackSims&&count==2&&mobile.isInstance(signal)&&mobile.isInstance(container.getChildAt(firstSignal))
+                        &&(wifiIndex<firstSignal||wifiIndex>lastSignal)){
+                    boolean adjacent=true;
+                    for(int i=firstSignal+1;i<lastSignal;i++){
+                        View v=container.getChildAt(i);
+                        if(v.getVisibility()==View.VISIBLE&&v.getWidth()>0&&v.getAlpha()>0)adjacent=false;
+                    }
+                    if(adjacent)primary=pair.apply((ViewGroup)container.getChildAt(firstSignal),signal);
+                }
+                if(primary==null)pair.clear();
+                if(count==1&&wlan!=null&&swapWifiMobile)primary=signal;
                 float offset=0;
                 if(hasBattery()){
                     place(meter,tuning.scale(BATTERY),0);
                     offset=tuning.extra(BATTERY,meter.getWidth())+
-                        tuning.afterBattery(wlan!=null,signal!=null&&label.test(signal),d);
+                        tuning.afterBattery(wlan!=null,signal!=null&&label.test(primary!=null?primary:signal),d);
                 }
-                if(wlan!=null){
-                    place(wlan,tuning.scale(WIFI),offset);
-                    offset+=tuning.extra(WIFI,wlan.getWidth());
-                    if(signal!=null)offset+=tuning.dp(SIGNAL_WIFI)*d;
-                }
-                // Child order is stable while ColorOS animates X. Move the whole
-                // preceding group once, without changing its internal gaps or
-                // the measured width used for cloud avoidance.
-                int trim=firstSignal>0&&trimSignal.getAsBoolean()?tuning.signalStartTrim(d):0;
-                for(int i=container.getChildCount()-1;i>=0;i--){
-                    View v=container.getChildAt(i);
-                    if(v==signal||mobile.isInstance(v)&&shown(v)){
-                        place(v,tuning.scale(SIGNAL),offset);
-                        offset+=tuning.extra(SIGNAL,v.getWidth());
-                    }else if(v!=wlan&&v.getVisibility()==View.VISIBLE&&v.getWidth()>0)
-                        place(v,1,i<firstSignal?offset-trim:offset);
+                if(primary!=null){
+                    offset=placeNetwork(offset,d,primary,signal,firstSignal,lastSignal,wlan,wifiIndex);
+                }else{
+                    if(wlan!=null){
+                        place(wlan,tuning.scale(WIFI),offset);
+                        offset+=tuning.extra(WIFI,wlan.getWidth());
+                        if(signal!=null)offset+=tuning.dp(SIGNAL_WIFI)*d;
+                    }
+                    int trim=firstSignal>0&&trimSignal.getAsBoolean()?tuning.signalStartTrim(d):0;
+                    for(int i=container.getChildCount()-1;i>=0;i--){
+                        View v=container.getChildAt(i);
+                        if(v==signal||mobile.isInstance(v)&&shown(v)){
+                            place(v,tuning.scale(SIGNAL),offset);
+                            offset+=tuning.extra(SIGNAL,v.getWidth());
+                        }else if(v!=wlan&&v.getVisibility()==View.VISIBLE&&v.getWidth()>0)
+                            place(v,1,i<firstSignal?offset-trim:offset);
+                    }
                 }
                 for(Iterator<Map.Entry<View,Transform>> it=applied.entrySet().iterator();it.hasNext();){
                     Map.Entry<View,Transform> e=it.next();
@@ -270,7 +338,8 @@ final class IconLayout {
                 reserve(Math.round(offset+Math.max(0,-dx)));
             }catch(Throwable error){
                 ICONS.error("图标容器布局",error);
-                if(ICONS.paused())try{stop();}catch(RuntimeException e){ModuleLog.error("恢复图标布局",e);}
+                try{if(ICONS.paused())stop();else pair.clear();}
+                catch(RuntimeException e){ModuleLog.error("恢复图标布局",e);}
             }
             return true;
         }

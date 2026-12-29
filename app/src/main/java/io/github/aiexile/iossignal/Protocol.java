@@ -5,6 +5,8 @@ final class Protocol {
         RESPONSE=APP+".DIAGNOSTIC", CHANNEL="assistant_status";
     static final String APPLE_RAT="apple_rat", APPLE_BATTERY="apple_battery", PREVIEW=APP+".PREVIEW", SESSION="preview_session";
     static final String IMMERSIVE_NAV="immersive_nav";
+    static final String SWAP_WIFI_MOBILE="swap_wifi_mobile_16";
+    static final String STACK_SIM="stack_sim_16";
     static final String HANDLE_LENGTH="handle_length_dp", HANDLE_BOTTOM="handle_bottom_tenths";
     static final int LENGTH_MIN=40, LENGTH_MAX=200, LENGTH_DEFAULT=92;
     static final int BOTTOM_MIN=0, BOTTOM_MAX=120, BOTTOM_DEFAULT=22;
@@ -63,6 +65,9 @@ final class Protocol {
         Activity(int color){this.color=color;}
         static Activity choose(boolean recording,boolean call,boolean navigation){
             return recording?RECORD:call?CALL:navigation?NAVIGATION:NONE;
+        }
+        String target(String call,String navigation){
+            return this==CALL?call:this==NAVIGATION?navigation:null;
         }
         static boolean recorder(int state,boolean notice){
             // ColorOS Recorder writes 2 on start/resume, 1 on pause, 3 on finish.
@@ -206,6 +211,23 @@ final class Protocol {
             case "5G-A" -> "5GA";
             case "5G++" -> "5G+";
             default -> "";
+        };
+    }
+    // Only recognize cellular strength icons. -2 is no service, -1 is unknown.
+    static int signalLevel(String name){
+        if(name.endsWith("_os17"))name=name.substring(0,name.length()-5);
+        if(name.endsWith("_fully"))name=name.substring(0,name.length()-6);
+        if(name.equals("stat_sys_signal_null")||name.equals("stat_signal_signal_null_lte")||
+            name.equals("stat_signal_noservice_lte")||name.equals("stat_signal_soft_noservice"))return -2;
+        int n=name.length();
+        if(n<3||name.charAt(n-2)!='_')return -1;
+        int level=name.charAt(n-1)-'0';
+        if(level<0||level>5)return -1;
+        return switch(name.substring(0,n-2)){
+            case "stat_signal_signal_lte_single","stat_signal_soft_signal","stat_signal_signal_novoice",
+                "stat_signal_single_novoice","stat_sys_signal","stat_sys_signal_soft_signal" -> level<=4?level:-1;
+            case "stat_sys_signal_5_bar","stat_sys_signal_soft_5_bar_signal" -> Math.round(level*4f/5f);
+            default -> -1;
         };
     }
     // ColorOS 16 binds the network type as an Icon.Resource per SIM.

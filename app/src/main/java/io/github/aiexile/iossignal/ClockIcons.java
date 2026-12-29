@@ -32,6 +32,7 @@ final class ClockIcons {
             main.post(()->{
                 if(keyguard==showing)return;
                 keyguard=showing;
+                if(showing)clocks.capsule.cancel();
                 if(clocks.back!=null)clocks.back.keyguard(showing);
                 if(!showing)try{onUnlock.run();}
                 catch(RuntimeException|LinkageError e){ModuleLog.error("解锁刷新制式",e);}
@@ -96,7 +97,7 @@ final class ClockIcons {
     }
     private void updateRows(){
         focus=focusEnabled?events.focus():Protocol.Symbol.NONE;
-        clocks.capsule(events.activity().color);
+        clocks.capsule(events.activity(),events.target());
         ModuleLog.event("时钟联动","胶囊="+(events.activity().color!=0)+" 专注图标="+(focus!=Protocol.Symbol.NONE)+" 定位指示="+locationActive);
         if(!enabled())returns.clear();
         for(ViewGroup row:rows.keySet()){
@@ -159,10 +160,22 @@ final class ClockIcons {
         if(contentsId==0||frameId==0||clockId==0)return null;
         for(ViewParent p=child.getParent();p instanceof View v;p=v.getParent()){
             if(v.getId()!=contentsId)continue;
-            View frame=v.findViewById(frameId);
-            return frame!=null&&frame.findViewById(clockId) instanceof TextView t?t:null;
+            return clockIn(v);
         }
         return null;
+    }
+    private TextView clockIn(View contents){
+        View frame=contents.findViewById(frameId);
+        return frame!=null&&frame.findViewById(clockId) instanceof TextView t?t:null;
+    }
+    TextView touchClock(View root){
+        if(keyguard||root.getDisplay()==null||root.getDisplay().getDisplayId()!=0)return null;
+        ids(root);
+        if(contentsId==0||frameId==0||clockId==0)return null;
+        View bar=root.findViewById(contentsId);
+        if(bar==null||bar.getHeight()==0||root.getHeight()>bar.getHeight()*3)return null;
+        TextView time=clockIn(bar);
+        return time!=null&&clockVisible(time)?time:null;
     }
 
     private final Rect visibleBounds=new Rect();

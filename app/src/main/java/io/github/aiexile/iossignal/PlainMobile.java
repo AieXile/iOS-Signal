@@ -43,7 +43,7 @@ final class PlainMobile {
     String visibleNetwork(){
         for(WeakReference<Row> ref:rows.values()){
             Row row=ref.get();
-            if(row==null||!row.host.isShown())continue;
+            if(row==null||row.secondary||!row.host.isShown())continue;
             String label=row.network();
             if(!label.isEmpty())return label;
         }
@@ -97,6 +97,9 @@ final class PlainMobile {
     final class Row implements View.OnAttachStateChangeListener,ViewTreeObserver.OnPreDrawListener {
         final DisplayHistory.Track pre,drawTrace;
         final ViewGroup host,group;
+        final ImageView signal;
+        final Mask secondaryMask;
+        boolean secondary;
         final TextView text;
         final Mask type,icon,alone,roaming,roamingLarge;
         final Mask[] activity;
@@ -112,6 +115,8 @@ final class PlainMobile {
             pre=new DisplayHistory.Track("单排预绘制",host);
             drawTrace=new DisplayHistory.Track("单排绘制",host);
             this.host=host;this.group=group;
+            signal=image(group,"mobile_signal");
+            secondaryMask=new Mask(group);
             text=find(group,"mobile_type_text") instanceof TextView t?t:null;
             type=new Mask(text);
             ImageView typeImage=image(group,"mobile_type_image");
@@ -142,11 +147,20 @@ final class PlainMobile {
             ViewTreeObserver tree=host.getViewTreeObserver();
             if(tree.isAlive())tree.removeOnPreDrawListener(this);
             compact=drawn=false;
+            secondary=false;
+            secondaryMask.apply(false);
             pre.record(PLAIN.paused()?"保护暂停":"宿主移除",label,0,0,0);
             drawTrace.record("停止绘制",label,0,0,0);
             type.apply(false);icon.apply(false);alone.apply(false);roaming.apply(false);roamingLarge.apply(false);
             for(Mask m:activity)m.apply(false);
             reserve(0);
+        }
+        void secondary(boolean hidden){
+            secondaryMask.apply(hidden);
+            if(secondary==hidden)return;
+            secondary=hidden;
+            update();
+            host.invalidate();
         }
         private void mask(boolean replacing){
             type.apply(hide||replacing);icon.apply(hide||replacing);alone.apply(hide||replacing);
@@ -157,6 +171,7 @@ final class PlainMobile {
             if(icon.present()&&icon.view.isShown()&&((ImageView)icon.view).getDrawable()!=null)return (ImageView)icon.view;
             return alone.present()&&alone.view.isShown()&&((ImageView)alone.view).getDrawable()!=null?(ImageView)alone.view:null;
         }
+        boolean hasNetwork(){return type.present()||activeImage()!=null;}
         private String network(){
             ImageView image=activeImage();
             if(!group.isShown()||(!type.present()&&image==null))return "";
@@ -188,7 +203,7 @@ final class PlainMobile {
                     onViewDetachedFromWindow(host);
                     return;
                 }
-                String reason=disabled;
+                String reason=secondary?"堆叠副卡":disabled;
                 if(reason==null&&!canReserve())reason="布局或接口不匹配";
                 String next=reason==null?network():"";
                 int tint=next.isEmpty()?0:tint();

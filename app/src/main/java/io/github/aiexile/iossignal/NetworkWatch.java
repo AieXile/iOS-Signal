@@ -12,6 +12,7 @@ final class NetworkWatch {
     interface Listener { void changed(boolean wifi,boolean cell,boolean vpn); }
     private final Handler main;
     private final Listener listener;
+    private final Runnable sampleSim;
     private volatile Handler worker;
     private ConnectivityManager cm;
     private PowerManager power;
@@ -39,7 +40,9 @@ final class NetworkWatch {
         worker.removeCallbacks(repeat);
         worker.postDelayed(repeat,12000);
     }
-    NetworkWatch(Handler main,Listener listener){this.main=main;this.listener=listener;}
+    NetworkWatch(Handler main,Listener listener,Runnable sampleSim){
+        this.main=main;this.listener=listener;this.sampleSim=sampleSim;
+    }
     void securityChanged(java.util.concurrent.Callable<Boolean> state){
         security=state;
         Handler h=worker;
@@ -170,6 +173,7 @@ final class NetworkWatch {
     };
     @SuppressWarnings("deprecation")
     private void sample(){
+        if(sampleSim!=null)sampleSim.run();
         // Never make synchronous network queries from a NetworkCallback.
         try{
             Map<Network,Integer> now=new HashMap<>();

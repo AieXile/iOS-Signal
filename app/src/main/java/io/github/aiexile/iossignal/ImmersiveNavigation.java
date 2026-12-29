@@ -1,7 +1,6 @@
 package io.github.aiexile.iossignal;
 
 import android.content.Context;
-import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Insets;
 import android.graphics.drawable.Drawable;
@@ -24,12 +23,15 @@ import static io.github.aiexile.iossignal.Protection.Feature.NAV;
 /** ColorOS builds the navigation window and the insets reported to apps separately. */
 final class ImmersiveNavigation {
     private static final int GESTURAL=2;
+    // Hidden LayoutParams sub-window types. Neither is a system overlay or an IME.
+    private static final int TYPE_APPLICATION_MEDIA_OVERLAY=1004,TYPE_APPLICATION_ABOVE_SUB_PANEL=1005;
     private final Field mode,providers,bottom,radius,height;
     private static final int[] APP_WINDOWS={
         LayoutParams.TYPE_BASE_APPLICATION,LayoutParams.TYPE_APPLICATION,
         LayoutParams.TYPE_APPLICATION_STARTING,LayoutParams.TYPE_DRAWN_APPLICATION,
         LayoutParams.TYPE_APPLICATION_PANEL,LayoutParams.TYPE_APPLICATION_MEDIA,
-        LayoutParams.TYPE_APPLICATION_SUB_PANEL,LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG
+        LayoutParams.TYPE_APPLICATION_SUB_PANEL,LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG,
+        TYPE_APPLICATION_MEDIA_OVERLAY,TYPE_APPLICATION_ABOVE_SUB_PANEL
     };
     private final Method type,size,getOverrides,setOverrides;
     private final Constructor<?> override;
@@ -45,7 +47,7 @@ final class ImmersiveNavigation {
     private int lengthDp=Protocol.LENGTH_DEFAULT,bottomTenths=Protocol.BOTTOM_DEFAULT;
     private volatile boolean ready;
     private volatile String insetStatus="等待导航栏窗口",handleStatus="等待手势横条";
-    private volatile String backgroundStatus="未匹配横屏背景";
+    private volatile String backgroundStatus="未匹配导航栏背景";
 
     private static Field field(Class<?> owner,String name,Class<?> expected)throws ReflectiveOperationException{
         Field f=owner.getDeclaredField(name);
@@ -102,12 +104,12 @@ final class ImmersiveNavigation {
             }catch(Exception e){handleStatus="尺寸调整失败";NAV.error("手势横条横屏",e);}
             return result;
         });
-        installLandscape(module,cl,bar);
+        installBackground(module,cl,bar);
         installOptionalHooks(module,cl);
         ready=true;
     }
 
-    private void installLandscape(Main module,ClassLoader cl,Class<?> bar){
+    private void installBackground(Main module,ClassLoader cl,Class<?> bar){
         try{
             Class<?> edge=Match.owner(cl,Protocol.SYSTEM+".navigationbar.gestural.EdgeBackGestureHandler");
             forcedButtons=field(edge,"mIsButtonForcedVisible",boolean.class);
@@ -119,18 +121,17 @@ final class ImmersiveNavigation {
                 .asSubclass(Drawable.class);
             Method draw=Match.instance(background,true,"draw",void.class,Canvas.class);
             module.hook(draw).intercept(chain->{
-                // Let the shared drawable advance its own transition, clipping only the
-                // navigation background. Child views and the status bar draw normally.
+                // A cancelled edge swipe can reveal the transient bar in any orientation.
+                // Clip its fill and gradient while SystemUI advances the transition.
                 Canvas clip=null;
                 if(ready&&!NAV.paused()&&chain.getThisObject() instanceof Drawable layer
                         &&layer.getCallback() instanceof View view&&nav.isInstance(view)
                         &&view.getBackground()==layer&&chain.getArg(0) instanceof Canvas canvas)try{
-                    if(view.getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE
-                            &&navMode.getInt(view)==GESTURAL&&buttonsHidden(gestures.get(view))){
-                        backgroundStatus="横屏导航栏背景已隐藏";
+                    if(gestureBar(view,navMode,gestures)){
+                        backgroundStatus="手势导航栏背景已隐藏";
                         clip=canvas;
                     }else backgroundStatus="使用系统背景";
-                }catch(Exception e){NAV.error("横屏导航栏背景",e);}
+                }catch(Exception e){NAV.error("手势导航栏背景",e);}
                 if(clip==null)return chain.proceed();
                 int saved=clip.save();
                 try{
@@ -139,10 +140,12 @@ final class ImmersiveNavigation {
                 }finally{clip.restoreToCount(saved);}
             });
             backgroundStatus="等待导航栏绘制";
-        }catch(Exception|LinkageError e){ModuleLog.error("横屏导航栏接口",e);}
+        }catch(Exception|LinkageError e){ModuleLog.error("手势导航栏背景接口",e);}
     }
 
-    private boolean buttonsHidden(Object handler)throws IllegalAccessException{
+    private boolean gestureBar(Object owner,Field navMode,Field gestures)throws IllegalAccessException{
+        if(gestures==null||navMode.getInt(owner)!=GESTURAL)return false;
+        Object handler=gestures.get(owner);
         return handler!=null&&!forcedButtons.getBoolean(handler);
     }
 
@@ -185,8 +188,7 @@ final class ImmersiveNavigation {
             if(entry==null||(int)type.invoke(entry)!=WindowInsets.Type.navigationBars())continue;
             Insets old=(Insets)size.invoke(entry);
             Insets app=old;
-            if(active&&mode.getInt(bar)==GESTURAL&&params.alpha!=0
-                    &&barGestures!=null&&buttonsHidden(barGestures.get(bar)))
+            if(active&&params.alpha!=0&&gestureBar(bar,mode,barGestures))
                 app=appInsets(params.gravity,old);
             // WindowManager uses the original frame for gesture handling and animation
             // travel. It registers overrides by index when adding the window, so keep

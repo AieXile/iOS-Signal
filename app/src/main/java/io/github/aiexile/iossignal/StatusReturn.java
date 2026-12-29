@@ -15,7 +15,6 @@ import android.view.*;
 import android.view.animation.PathInterpolator;
 import android.widget.TextView;
 import io.github.libxposed.api.XposedInterface;
-import java.lang.reflect.Method;
 import java.util.List;
 import static io.github.aiexile.iossignal.ReturnPolicy.*;
 import static io.github.aiexile.iossignal.Protection.Feature.RETURN;
@@ -41,6 +40,7 @@ final class StatusReturn {
     private View startSide,bar;
     private final PromptLayer prompt=new PromptLayer();
     private boolean active,apple,locked,transientWindow;
+    private long incompleteSince;
     private ValueAnimator motion;
     private int lead,reserved,goal,cloudEdge=Integer.MAX_VALUE,slop;
     private float opacity;
@@ -51,24 +51,20 @@ final class StatusReturn {
     }
 
     void install(Context context,ClassLoader loader,XposedInterface module)throws Exception{
-        window=Match.owner(loader,Protocol.SYSTEM+".statusbar.window.StatusBarWindowView");
-        Method dispatch=Match.instance(window,true,"dispatchTouchEvent",boolean.class,MotionEvent.class);
+        window=clocks.installTouch(module,loader,icons);
         tasks=new ReturnTasks(context,loader,history,this::changed);
-        module.hook(dispatch).intercept(chain->{
-            // Observe before the ROM offsets MotionEvent coordinates. Always dispatch the original stream.
-            if(enabled()&&clock!=null&&clock.getRootView()==chain.getThisObject()){
-                try{touch((MotionEvent)chain.getArg(0));}
-                catch(RuntimeException|LinkageError e){tap.cancel();RETURN.error("返回触摸",e);}
-            }
-            return chain.proceed();
-        });
         ReturnEvents.installSignals(tasks,loader,module);
+    }
+    void observe(View root,MotionEvent event){
+        if(!enabled()||clock==null||clock.getRootView()!=root)return;
+        try{touch(event);}
+        catch(RuntimeException|LinkageError e){tap.cancel();RETURN.error("返回触摸",e);}
     }
     boolean enabled(){return active&&!RETURN.paused()&&!Protection.Feature.CLOCK.paused();}
     boolean owns(TextView time){return enabled()&&time==clock;}
     String report(){
         return !enabled()?"未启用":clock==null?"等待状态栏时钟":
-            "已监听 · 可返回="+(history.previous()!=null)+" · 左侧="+prompt.screenX+
+            "已监听 · 可返回="+(!transientWindow&&history.previous()!=null)+" · 层数="+history.depth()+" · 左侧="+prompt.screenX+
             " px · 占位="+overlap(lead,reserved)+" px · 来源回调="+tasks.report();
     }
     void configure(SharedPreferences prefs){
@@ -98,6 +94,7 @@ final class StatusReturn {
         main.removeCallbacks(expire);
         history.clear();
         locked=transientWindow=false;
+        incompleteSince=0;
         detach();
         if(clocks.back==this)clocks.back=null;
     }
@@ -110,9 +107,16 @@ final class StatusReturn {
         if(!enabled())return;
         Task prior=history.previous();
         boolean before=transientWindow;
-        transientWindow=state!=null&&state.transientWindow();
+        long now=SystemClock.uptimeMillis();
+        if(!locked&&state==ReturnTasks.INCOMPLETE){
+            if(incompleteSince==0)incompleteSince=now;
+            if(now-incompleteSince<300)tasks.request();
+            else state=null;
+        }else incompleteSince=0;
+        if(state!=null&&state.floatingId()>=0)history.windowed(state.floatingId(),now);
+        transientWindow=state!=null&&(state.top()==null||history.floating(state.top().id(),now));
         if(locked||state==null)history.clear();
-        else if(!transientWindow&&!history.observe(state.top(),state.running(),state.pages(),SystemClock.uptimeMillis())){
+        else if(!transientWindow&&!history.observe(state.top(),state.running(),state.pages(),now)){
             transientWindow=true;
             tasks.request();
         }

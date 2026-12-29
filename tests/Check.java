@@ -260,6 +260,9 @@ public class Check {
             };
             if(Protocol.Activity.choose((i&4)!=0,(i&2)!=0,(i&1)!=0)!=expected)
                 throw new AssertionError("capsule priority "+i);
+            String target=expected.target((i&2)!=0?"phone":null,(i&1)!=0?"map":null);
+            if(!Objects.equals(target,i==1?"map":i==2||i==3?"phone":null))
+                throw new AssertionError("capsule tap target "+i);
         }
         for(float size:new float[]{30,46,53,70,105})for(float rendered:new float[]{32,56,80}){
             if(Protocol.notificationTarget(size,Protocol.NOTIFICATION_DEFAULT)!=size)
@@ -572,6 +575,135 @@ public class Check {
         rule.observe(b,live,2150);
         if(rule.previous()!=null)errors.add("unclassified round trip revived old prompt");
         if(!errors.isEmpty())throw new AssertionError(errors);
+    }
+    private static void returnContinuity(){
+        var a=new ReturnPolicy.Task(1,"chat","聊天");
+        var b=new ReturnPolicy.Task(2,"web","浏览器");
+        var login=new ReturnPolicy.Task(3,"auth","登录");
+        var main=new ReturnPolicy.Task(4,"auth","登录");
+        var live=Map.of(1,a.pkg(),2,b.pkg(),3,login.pkg(),4,main.pkg());
+        var after=Map.of(1,a.pkg(),2,b.pkg(),4,main.pkg());
+        var root=new ReturnPolicy.Page(10,1,false,false,false);
+        var form=new ReturnPolicy.Page(20,2,false,false,false);
+        var pages=Map.of(1,root,2,root,3,form,4,root);
+        var errors=new ArrayList<String>();
+        for(int mode=0;mode<4;mode++){
+            var rule=new ReturnPolicy();
+            rule.observe(a,live,pages,0);
+            rule.enter(open(a,b,"",10));
+            rule.observe(b,live,pages,60);
+            rule.enter(open(b,login,"",100));
+            rule.observe(login,live,pages,150);
+            if(rule.previous()!=b)throw new AssertionError("Expected login prompt");
+            // The login activity finishes. The old main activity may still carry its original
+            // launcher source, or the app may finish its temporary task and reveal a sibling.
+            var next=mode==0?login:main;
+            var running=mode==0?live:after;
+            var home=mode==0?Map.of(1,root,2,root,3,root,4,root):Map.of(1,root,2,root,4,root);
+            if(mode!=2)rule.enter(new ReturnPolicy.Launch(login.id(),login.pkg(),next,next.pkg(),
+                mode==3?"":"launcherWorkspace",false,false,false,true,2400));
+            rule.observe(next,running,home,2450);
+            rule.observe(next,running,home,2700);
+            if(rule.previous()!=b||!ReturnPolicy.valid(rule.current(),b,next,running)){
+                errors.add("login handoff "+mode);
+                continue;
+            }
+            rule.beginReturn(2800);
+            rule.enter(new ReturnPolicy.Launch(next.id(),next.pkg(),b,b.pkg(),"launcherWorkspace",
+                false,false,false,true,2820));
+            rule.observe(b,running,home,2850);
+            if(rule.previous()!=a)errors.add("launcher metadata on restore "+mode);
+        }
+        // Back from a third app need not generate any fresh launch signal.
+        for(int mode=0;mode<5;mode++){
+            var rule=new ReturnPolicy();
+            rule.observe(a,live,pages,0);
+            rule.enter(open(a,b,"",10));
+            rule.observe(b,live,pages,60);
+            rule.enter(open(b,login,"",100));
+            rule.observe(login,live,pages,150);
+            if(mode==1)rule.enter(new ReturnPolicy.Launch(3,login.pkg(),b,b.pkg(),"",false,false,false,false,200));
+            if(mode==2)rule.recents(190);
+            if(mode==3)rule.enter(open(login,b,"launcherRecentTask",200));
+            if(mode==4)rule.enter(open(login,b,"launcherWorkspace",200));
+            rule.observe(b,after,pages,250);
+            rule.observe(b,after,pages,450);
+            if(rule.previous()!=(mode<2?a:null))errors.add("system Back or manual switch "+mode);
+        }
+        // Two task changes can fit into the wait for an independent app-enter callback.
+        for(int callback=0;callback<4;callback++){
+            var rule=new ReturnPolicy();
+            rule.observe(a,live,pages,0);
+            rule.opened(b.id(),10);
+            rule.observe(b,live,pages,58);
+            if((callback&1)!=0)rule.enter(open(a,b,"",65));
+            rule.opened(login.id(),75);
+            if((callback&2)!=0)rule.enter(open(b,login,"",80));
+            rule.observe(login,live,pages,125);
+            rule.observe(login,live,pages,320);
+            if(rule.previous()!=b){errors.add("fast second hop "+callback);continue;}
+            rule.beginReturn(400);
+            rule.enter(new ReturnPolicy.Launch(3,login.pkg(),b,b.pkg(),"launcherRecentTask",
+                false,false,false,true,405));
+            rule.observe(b,live,pages,460);
+            if(rule.previous()!=a)errors.add("fast first hop "+callback);
+        }
+        var warm=new ReturnPolicy();
+        warm.observe(a,live,pages,0);
+        warm.enter(open(a,b,"",10));
+        warm.observe(b,live,pages,50);
+        warm.enter(new ReturnPolicy.Launch(2,b.pkg(),login,b.pkg(),"launcherWorkspace",
+            false,true,false,false,90));
+        warm.observe(login,live,pages,150);
+        if(warm.previous()!=b||warm.depth()!=2)errors.add("new link reused a workspace task");
+        warm.beginReturn(200);
+        warm.recents(210);
+        warm.observe(b,live,pages,250);
+        if(warm.previous()!=null)errors.add("actual recents interrupted restore");
+        if(!errors.isEmpty())throw new AssertionError(errors);
+        System.out.println("Login handoff, system Back, explicit switches and rapid multi-hop returns passed");
+    }
+    private static void returnFloating(){
+        var a=new ReturnPolicy.Task(1,"one","聊天");
+        var b=new ReturnPolicy.Task(2,"two","浏览器");
+        var c=new ReturnPolicy.Task(3,"three","小窗");
+        var live=Map.of(1,a.pkg(),2,b.pkg(),3,c.pkg());
+        var root=new ReturnPolicy.Page(10,1,false,false,false);
+        var initial=Map.of(1,root,2,root);
+        var popup=Map.of(1,root,2,root,3,new ReturnPolicy.Page(30,2,true,false,false));
+        if(!ReturnPolicy.floatingMode(100,false)||!ReturnPolicy.floatingMode(5,false)
+                ||!ReturnPolicy.floatingMode(2,false)||!ReturnPolicy.floatingMode(1,true)
+                ||ReturnPolicy.floatingMode(1,false)||!ReturnPolicy.sidebar("com.coloros.smartsidebar","")
+                ||!ReturnPolicy.sidebar(null,"smartSideBar")||ReturnPolicy.sidebar("com.oplus.metis",""))
+            throw new AssertionError("Window mode, caption or sidebar routing");
+        for(int mode=0;mode<3;mode++)for(boolean chain:new boolean[]{true,false}){
+            var rule=new ReturnPolicy();
+            if(chain){
+                rule.observe(a,live,initial,0);
+                rule.enter(open(a,b,"",10));
+            }
+            rule.observe(b,live,initial,60);
+            if(mode==0)rule.windowed(c.id(),80);
+            rule.clicked(c.pkg(),85,true);
+            rule.created(c.id(),90);
+            rule.opened(c.id(),95);
+            if(mode!=2)rule.enter(open(b,c,"",100));
+            if(mode==2)rule.observe(c,live,popup,140); // Awaiting the independent window callback.
+            if(mode!=0)rule.windowed(c.id(),150);
+            rule.observe(c,live,popup,200); // TaskInfo still reports fullscreen.
+            rule.observe(c,live,popup,400);
+            rule.observe(c,live,popup,3000);
+            rule.observe(c,live,popup,3200);
+            if(rule.current()!=b)throw new AssertionError("Window veto expired while still on top");
+            rule.enter(open(c,b,"",3410));
+            rule.observe(b,live,initial,3460);
+            if(rule.current()!=b||rule.previous()!=(chain?a:null)||rule.depth()!=(chain?1:0))
+                throw new AssertionError("Small window changed the underlying path "+mode);
+            rule.enter(open(b,c,"",3600));
+            rule.observe(c,live,popup,3650);
+            if(rule.previous()!=b)throw new AssertionError("Small window blocked a later fullscreen launch");
+        }
+        System.out.println("Floating window veto before and after task, transition and notification signals passed");
     }
     private static void returnDepthAndReuse(){
         var rule=new ReturnPolicy();
@@ -1045,13 +1177,45 @@ public class Check {
         var tap=new ReturnPolicy.Tap();
         tap.down(20,10,0);
         if(!tap.up(22,11,8,100,500)||tap.up(22,11,8,120,500))throw new AssertionError("Single tap");
-        tap.down(20,10,0);tap.move(20,19,8);
-        if(tap.up(20,10,8,80,500))throw new AssertionError("Shade drag returned");
+        tap.down(20,10,0);
+        if(!tap.move(21,11,8)||tap.move(20,19,8)||tap.move(20,10,8)||tap.up(20,10,8,80,500))
+            throw new AssertionError("Shade drag triggered a status bar tap");
         tap.down(20,10,0);tap.cancel();
         if(tap.up(20,10,8,80,500))throw new AssertionError("Cancel returned");
         tap.down(20,10,0);
         if(tap.up(20,10,8,500,500))throw new AssertionError("Long press returned");
         System.out.println("Previous task, chain, scenes, aliases, exclusion, reset, expiry and gesture checks passed");
+    }
+    private static void networkLayout(){
+        if(!ColorOs.is16("16")||!ColorOs.is16("16.0.8.302")||ColorOs.is16(null)||
+            ColorOs.is16("17.0")||ColorOs.is16("")||ColorOs.is16("160"))throw new AssertionError("ColorOS 16 gate");
+        for(int i=0;i<=4;i++)for(String prefix:List.of("stat_signal_signal_lte_single_","stat_signal_soft_signal_",
+                "stat_signal_signal_novoice_","stat_sys_signal_")){
+            if(Protocol.signalLevel(prefix+i)!=i||Protocol.signalLevel(prefix+i+"_os17")!=i)
+                throw new AssertionError("signal level "+prefix+i);
+        }
+        if(Protocol.signalLevel("stat_sys_signal_5_bar_5_fully")!=4||
+            Protocol.signalLevel("stat_signal_noservice_lte")!=-2||
+            Protocol.signalLevel("stat_signal_wifi_signal_3")!=-1||
+            Protocol.signalLevel("stat_signal_signal_lte_single_5")!=-1||
+            Protocol.signalLevel("")!=-1)throw new AssertionError("signal fallback");
+        Tuning.NetworkLayout row=new Tuning.NetworkLayout();
+        for(boolean swap:new boolean[]{false,true})for(boolean wifiFirst:new boolean[]{false,true})
+        for(float span:new float[]{60,131})for(float scaled:new float[]{42,60,78})
+        for(float wifiExtra:new float[]{-12,0,12})for(float gap:new float[]{-5,0,15})
+        for(float primary:new float[]{60,span}){
+            float signalEnd=wifiFirst?300:247,wifiEnd=wifiFirst?300-span-13:300;
+            float primaryEnd=signalEnd-span+primary;
+            row.set(swap,wifiFirst,wifiEnd,40,wifiExtra,signalEnd,span,primaryEnd,scaled,gap);
+            float bars=primaryEnd-row.signal,wifi=wifiEnd-row.wifi;
+            boolean left=wifiFirst!=swap;
+            float interval=left?bars-scaled-wifi:wifi-40-wifiExtra-bars;
+            if((left?bars:wifi)!=300||interval!=13+gap||row.total!=scaled-span+wifiExtra+gap)
+                throw new AssertionError("network layout "+bars+" "+wifi+" "+interval);
+        }
+        row.set(false,false,0,0,0,234,130,164,60,0);
+        if(row.signal!=-70||row.total!=-70)throw new AssertionError("dual SIM without Wi-Fi");
+        System.out.println("ColorOS 16 signal levels, single/stacked SIM width, order and gap checks passed");
     }
     private static void colorOs(){
         String rom="ro.build.version.oplusrom",region="ro.vendor.oplus.regionmark";
@@ -1063,21 +1227,44 @@ public class Check {
         props.put(rom+".display","16.0");
         if(!ColorOs.version("OnePlus","PLK110","",read).equals("16.0"))throw new AssertionError("OnePlus CN");
         for(String brand:List.of("realme","Google","Xiaomi","unknown"))
-            if(!ColorOs.version(brand,"PLZ110","",read).isEmpty())throw new AssertionError(brand);
-        for(String display:List.of("OxygenOS 16","LineageOS","AOSP","CPH2747_16.0.2.401(EX01)"))
+            if(!ColorOs.version(brand,"OTHER","",read).equals("16.0"))throw new AssertionError(brand);
+        for(String display:List.of("LineageOS","AOSP","HyperOS","MIUI"))
             if(!ColorOs.version("OnePlus","PLZ110",display,read).isEmpty())throw new AssertionError(display);
-        if(!ColorOs.version("OnePlus","CPH2747","",read).isEmpty())throw new AssertionError("ambiguous firmware");
-        props.put(region,"CN");
-        if(ColorOs.version("oneplus","OTHER","",read).isEmpty())throw new AssertionError("China region");
+        props.put(region,"IN");
         props.put("ro.build.display.full_id","CPH2747_16.0.2.401(EX01)");
-        if(!ColorOs.version("OnePlus","PLZ110","",read).isEmpty())throw new AssertionError("overseas build");
+        if(!ColorOs.identify("OnePlus","CPH2747","",read).system().equals("OxygenOS 16.0"))
+            throw new AssertionError("OnePlus overseas build");
+        if(!ColorOs.identify("OnePlus","CPH2747","ColorOS 16.0",read).system().equals("ColorOS 16.0"))
+            throw new AssertionError("ColorOS port on OnePlus");
+        props.put("ro.build.version.realmeui","V7.0");
+        var realme=ColorOs.identify("realme","RMX1234","",read);
+        if(!realme.system().equals("realme UI 7.0")||!ColorOs.is16(realme.version()))
+            throw new AssertionError("realme UI and Oplus version");
+        props.clear();
+        for(String brand:List.of("OPPO","OnePlus","realme","Xiaomi","Google")){
+            if(!ColorOs.version(brand,"OTHER","Android 16",read).isEmpty())throw new AssertionError("brand alone");
+            if(!ColorOs.version(brand,"OTHER","ColorOS 16.0.8.302 port",read).equals("16.0.8.302"))
+                throw new AssertionError("named port "+brand);
+        }
+        if(!ColorOs.identify("OnePlus","OTHER","Oxygen OS 16.0.2.401(EX01)",read).system().equals("OxygenOS 16.0.2.401"))
+            throw new AssertionError("named OxygenOS");
+        if(!ColorOs.identify("realme","OTHER","realme UI 7.0",read).system().equals("realme UI 7.0"))
+            throw new AssertionError("named realme UI");
+        props.put("ro.oxygen.version","OxygenOS 15.0");
+        if(!ColorOs.version("OnePlus","OTHER","",read).equals("15.0"))throw new AssertionError("oxygen.version");
+        props.clear();
         props.put(rom+".display","unknown");
         if(!ColorOs.version("OPPO","PMX110","",read).isEmpty())throw new AssertionError("bad ROM");
-        System.out.println("ColorOS device and firmware checks passed");
+        props.put("ro.build.version.opporom","V16.0");
+        if(!ColorOs.version("Xiaomi","OTHER","",read).equals("16.0"))throw new AssertionError("legacy port");
+        System.out.println("ColorOS ports, OxygenOS, realme UI and unsupported firmware checks passed");
     }
     public static void main(String[] args)throws Exception{
         colorOs();
+        networkLayout();
         returnRaces();
+        returnContinuity();
+        returnFloating();
         returnDepthAndReuse();
         returnNotification();
         returnCloudLink();

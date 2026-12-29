@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.dp
 internal class AccessGate {
     enum class State(val title: String, val message: String) {
         CHECKING("正在检查运行环境", "正在识别系统版本…"),
-        UNSUPPORTED("未识别到 ColorOS", "仅支持运行 ColorOS 的 OPPO 和一加设备。当前设备无法使用本模块。"),
+        UNSUPPORTED("未识别到支持的系统", "未检测到 ColorOS、OxygenOS 或 realme UI 的版本信息。移植系统也需要保留相应的系统标识。"),
         DISCONNECTED("未连接 LSPosed", "请在 LSPosed 中启用本模块，并在作用域中勾选「系统界面」。连接后会自动进入设置。"),
         SCOPE("未勾选系统界面", "请在 LSPosed 的模块作用域中勾选「系统界面」，然后返回这里。"),
         ERROR("无法读取模块设置", "请确认 LSPosed 服务正常运行，再重新检测。"),
