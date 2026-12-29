@@ -106,9 +106,9 @@ final class Protocol {
         static boolean locationVisible(Boolean model,Boolean request){
             return model!=null?model:Boolean.TRUE.equals(request);
         }
-        // Only a rendered clock badge takes the place of a native start-side icon.
-        static boolean replaceLeftLocation(int mask,boolean clockShown,boolean hasBadge){
-            return (mask&LOCATION.bit)!=0&&clockShown&&hasBadge;
+        // A badge can be drawn by the source clock or by its control-center mirror.
+        static boolean replaceLeftLocation(int mask,boolean clockShown,boolean returningBadge,boolean hasBadge){
+            return (mask&LOCATION.bit)!=0&&(clockShown||returningBadge)&&hasBadge;
         }
         static boolean onClockSide(int iconCenter,int barLeft,int barWidth){
             return barWidth>0&&iconCenter>=barLeft&&iconCenter<barLeft+barWidth/2;

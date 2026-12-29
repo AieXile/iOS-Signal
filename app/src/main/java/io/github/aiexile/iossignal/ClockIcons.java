@@ -39,6 +39,7 @@ final class ClockIcons {
                 for(ViewGroup row:rows.keySet()){
                     TextView time=clock(row);
                     if(time!=null)refreshVisibility(row,time);
+                    if(glyphs)invalidateIcons(row);
                 }
             });
             return result;
@@ -102,8 +103,11 @@ final class ClockIcons {
         if(!enabled())returns.clear();
         for(ViewGroup row:rows.keySet()){
             row.requestLayout();
-            for(int i=0;i<row.getChildCount();i++)row.getChildAt(i).invalidate();
+            invalidateIcons(row);
         }
+    }
+    private static void invalidateIcons(ViewGroup row){
+        for(int i=0;i<row.getChildCount();i++)row.getChildAt(i).invalidate();
     }
     private int notificationPercent=Protocol.NOTIFICATION_DEFAULT;
     private Method slot,displaySlot,visible,iconScale,visibleState;
@@ -238,7 +242,7 @@ final class ClockIcons {
         final TextView time;
         final ClockLocation location;
         final Protection.Layout pinRequests=new Protection.Layout(),visibilityRequests=new Protection.Layout();
-        boolean restored,sourceVisible;
+        boolean restored,sourceVisible,waitingForBadge;
         Visibility(ViewGroup row,TextView time){
             this.row=row;this.time=time;
             location=new ClockLocation(time,displaySlot,contentsId);
@@ -289,22 +293,30 @@ final class ClockIcons {
                 // A mirror may keep the slot eligible throughout the entire drag.
                 // Refresh the original display list once when its window returns.
                 boolean visible=clockVisible(time);
-                if(visible&&!sourceVisible&&clocks.hasBadge(time))time.invalidate();
+                boolean returning=visible&&!sourceVisible;
+                if(returning&&clocks.hasBadge(time))time.invalidate();
                 sourceVisible=visible;
-                boolean now=badgeEligible(row,time,visible);
+                boolean eligible=badgeEligible(row,time,visible);
+                boolean pinChanged=false;
                 if(LOCATION.paused())releasePin();
                 else try{
-                    if(scannedRevision!=locationRevision)onGlobalLayout();
-                    syncPin(visible);
+                    if(returning||scannedRevision!=locationRevision)onGlobalLayout();
+                    pinChanged=syncPin(visible,eligible);
                 }catch(RuntimeException|LinkageError e){
                     LOCATION.error("定位绘制",e);
                     releasePin();
                 }
-                if(enabled()&&!Objects.equals(rows.get(row),now)){
+                boolean eligibilityChanged=enabled()&&!Objects.equals(rows.get(row),eligible);
+                if(eligibilityChanged){
                     visibilityRequests.changed(BADGE);
-                    rows.put(row,now);
+                    rows.put(row,eligible);
                     refreshVisibility(row,time);
                 }
+                // A plain left ImageView may first appear after selection in onLayout.
+                // Give the requested layout one pass to attach its badge before drawing.
+                waitingForBadge=!waitingForBadge&&(pinChanged||eligibilityChanged)&&eligible&&glyphs
+                        &&(mask&ClockSlot.LOCATION.bit)!=0&&leftLocation(row)!=null&&!active.containsKey(row);
+                return !waitingForBadge;
             }catch(RuntimeException|LinkageError e){BADGE.error("时钟图标可见性",e);}
             return true;
         }
@@ -312,7 +324,7 @@ final class ClockIcons {
         private int lastFlags;
         private float lastOffset;
         private Protocol.Symbol lastBadge;
-        private void syncPin(boolean now){
+        private boolean syncPin(boolean visible,boolean eligible){
             ImageView pin=location.visiblePin();
             boolean changed=pin!=leftLocation(row);
             if(changed){
@@ -323,19 +335,21 @@ final class ClockIcons {
                     row.requestLayout();
                 }
             }
-            boolean align=now&&pin!=null;
-            boolean replace=ClockSlot.replaceLeftLocation(mask,align,clocks.hasBadge(time));
+            boolean align=visible&&pin!=null;
+            // The mirror can already show the badge while the source clock is transparent.
+            boolean replace=pin!=null&&ClockSlot.replaceLeftLocation(mask,visible,glyphs&&eligible,clocks.hasBadge(time));
             location.apply(replace,align?clocks.clockOffsetY(time):0);
             boolean trace=pin!=null||Boolean.TRUE.equals(locationActive);
-            if(!trace&&!tracingPin)return;
+            if(!trace&&!tracingPin)return changed;
             BadgeSpace space=active.get(row);
             Protocol.Symbol badge=space==null?Protocol.Symbol.NONE:space.symbol;
-            int flags=(now?1:0)|(replace?2:0)|(space!=null&&space.hidden?4:0)|(Boolean.TRUE.equals(locationActive)?8:0);
+            int flags=(visible?1:0)|(replace?2:0)|(space!=null&&space.hidden?4:0)|(Boolean.TRUE.equals(locationActive)?8:0);
             float offset=clocks.clockOffsetY(time);
             if(changed||trace!=tracingPin||flags!=lastFlags||badge!=lastBadge||offset!=lastOffset){
                 tracingPin=trace;lastFlags=flags;lastBadge=badge;lastOffset=offset;
                 locationSnapshot("预绘制",row,time,pin);
             }
+            return changed;
         }
     }
 
@@ -457,21 +471,32 @@ final class ClockIcons {
         // StatIconView can render its foreground before calling the base onDraw.
         Class<?> stat=Match.owner(cl,"com.oplus.systemui.statusbar.widget.StatIconView").asSubclass(type);
         module.hook(Match.instance(stat,true,"onDraw",void.class,Canvas.class)).intercept(chain->{
-            if(omit((ImageView)chain.getThisObject()))return null;
+            if(drawStatusIcon((ImageView)chain.getThisObject(),(Canvas)chain.getArg(0)))return null;
             return chain.proceed();
         });
     }
     private void move(ViewGroup row,String key){
         String previous=key==null?moved.remove(row):moved.put(row,key);
-        if(!Objects.equals(previous,key))
-            for(int i=0;i<row.getChildCount();i++)row.getChildAt(i).invalidate();
+        if(!Objects.equals(previous,key))invalidateIcons(row);
     }
-    private boolean omit(ImageView icon){
-        if(BADGE.paused())return false;
-        String key=moved.get(icon.getParent());
-        if(key==null)return false;
-        try{return ClockSlot.matches(key,(String)slot.invoke(icon));}
-        catch(ReflectiveOperationException|RuntimeException e){ModuleLog.error("时钟图标去重",e);return false;}
+    private boolean drawStatusIcon(ImageView icon,Canvas canvas){
+        if(BADGE.paused()||!(icon.getParent() instanceof ViewGroup row)||!rows.containsKey(row))return false;
+        String key=moved.get(row);
+        boolean style=glyphs&&!keyguard&&arrow!=null&&visibleState!=null;
+        if(key==null&&!style)return false;
+        try{
+            String name=(String)slot.invoke(icon);
+            if(ClockSlot.matches(key,name))return true;
+            if(!style||!"location".equals(name)||(int)visibleState.invoke(icon)!=0)return false;
+            // SystemUI may record this view for the returning shade while the clock
+            // is still hidden. The icon's own state controls drawing in its slot.
+            TextView clock=clock(icon);
+            if(clock==null)return false;
+            float size=Math.min(Math.min(icon.getWidth(),icon.getHeight()),clock.getTextSize());
+            if(!(size>0))return false;
+            arrow.render(canvas,(icon.getWidth()-size)/2,(icon.getHeight()-size)/2,size,clock.getCurrentTextColor());
+            return true;
+        }catch(ReflectiveOperationException|RuntimeException e){ModuleLog.error("状态图标绘制",e);return false;}
     }
 
     private static final class BadgeSpace {
@@ -883,22 +908,7 @@ final class ClockIcons {
         module.hook(draw).intercept(chain->{
             ImageView icon=(ImageView)chain.getThisObject();
             if(hideApps&&appRows.contains(icon.getParent()))return null;
-            if(omit(icon))return null;
-            if(!BADGE.paused()&&glyphs&&arrow!=null&&icon.getParent() instanceof ViewGroup row&&rows.containsKey(row)){
-                try{
-                    if("location".equals(slot.invoke(icon))&&(int)visibleState.invoke(icon)==0){
-                        TextView clock=clock(icon);
-                        if(clock!=null&&clockVisible(clock)){
-                            float size=Math.min(Math.min(icon.getWidth(),icon.getHeight()),clock.getTextSize());
-                            if(size>0){
-                                arrow.render((Canvas)chain.getArg(0),(icon.getWidth()-size)/2,(icon.getHeight()-size)/2,
-                                    size,clock.getCurrentTextColor());
-                                return null;
-                            }
-                        }
-                    }
-                }catch(ReflectiveOperationException|RuntimeException ignored){ModuleLog.error("通知图标绘制",ignored);}
-            }
+            if(drawStatusIcon(icon,(Canvas)chain.getArg(0)))return null;
             if(!sync)return chain.proceed();
             float scale=1;
             try{scale=scale(icon);}catch(Exception ignored){NOTIFICATIONS.error("通知图标缩放",ignored);}

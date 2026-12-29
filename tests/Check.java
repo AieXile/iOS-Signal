@@ -196,9 +196,10 @@ public class Check {
                 ||Protocol.ClockSlot.onClockSide(0,70,1132)||Protocol.ClockSlot.onClockSide(636,70,1132)
                 ||Protocol.ClockSlot.onClockSide(369,0,0))throw new AssertionError("native pin position");
         for(int mask:new int[]{0,2,128,130})for(boolean visible:new boolean[]{false,true})
-            for(boolean rendered:new boolean[]{false,true}){
-                boolean replace=Protocol.ClockSlot.replaceLeftLocation(mask,visible,rendered);
-                if(replace!=(mask>=128&&visible&&rendered))throw new AssertionError("restore native pin");
+            for(boolean returning:new boolean[]{false,true})for(boolean rendered:new boolean[]{false,true}){
+                boolean replace=Protocol.ClockSlot.replaceLeftLocation(mask,visible,returning,rendered);
+                if(replace!=(mask>=128&&(visible||returning)&&rendered))
+                    throw new AssertionError("native pin during control center handoff");
             }
         for(Boolean request:new Boolean[]{null,false,true}){
             if(!Protocol.ClockSlot.locationVisible(true,request)
