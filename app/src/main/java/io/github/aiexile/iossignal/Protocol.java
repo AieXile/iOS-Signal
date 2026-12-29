@@ -254,9 +254,10 @@ final class Protocol {
         return switch(name){
             case "FourGPlus","LTEPlus","FourDotFiveGPlus" -> "4G+";
             case "FiveGA" -> "5GA";
-            case "NR5GPlus","FiveGPlus","FiveGPlusPlus" -> "5G+";
+            case "FiveGPlus","FiveGPlusPlus" -> "5G+";
             case "FourG","LTE","FourDotFiveG" -> "4G";
-            case "FiveG","FiveGBasic","FiveGSA","NR5G","FiveDotFiveG","FiveGUC","FiveGUWB",
+            // ColorOS 17 gives NR5GPlus a "5G" prefix and an empty suffix.
+            case "FiveG","FiveGBasic","FiveGSA","NR5G","NR5GPlus","FiveDotFiveG","FiveGUC","FiveGUWB",
                  "FiveGE","LTECA5GE","Tigo5GConnected","Tigo5GNotRestricted" -> "5G";
             default -> "";
         };

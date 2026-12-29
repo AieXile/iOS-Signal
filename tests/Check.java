@@ -1352,7 +1352,7 @@ public class Check {
                ||Protocol.cloudOverlap(1004,68,width,900,900,0))throw new AssertionError("restore "+label);
         }
         System.out.println("Cloud overlap, compact stability and restoration passed");
-        for(String[] sample:new String[][]{{"FiveGA","5GA"},{"NR5GPlus","5G+"},{"FiveGPlus","5G+"},
+        for(String[] sample:new String[][]{{"FiveGA","5GA"},{"NR5GPlus","5G"},{"FiveGPlus","5G+"},
                 {"FourGPlus","4G+"},{"LTEPlus","4G+"},{"LTE","4G"},{"NR5G","5G"},{"Unknown",""},{"ThreeG",""}}){
             if(!Protocol.label(sample[0]).equals(sample[1]))throw new AssertionError(sample[0]);
         }
