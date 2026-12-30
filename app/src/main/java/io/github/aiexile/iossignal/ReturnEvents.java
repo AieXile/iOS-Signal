@@ -14,7 +14,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import static io.github.aiexile.iossignal.ReturnPolicy.*;
 
-/** ColorOS 17. Keep only the routing signals, never the Intent, URI or notification contents. */
+/** Keep only the routing signals, never the Intent, URI or notification contents. */
 final class ReturnEvents {
     private final ReturnTasks tasks;
     private final Object manager,observer;
@@ -148,10 +148,18 @@ final class ReturnEvents {
         }catch(Exception|LinkageError e){ModuleLog.error("返回窗口启动识别",e);}
         try{
             Class<?> recents=Match.owner(loader,"com.android.wm.shell.recents.RecentsTransitionHandler");
-            Method start=Match.instance(recents,true,"startRecentsTransition",IBinder.class,
-                PendingIntent.class,Intent.class,Bundle.class,Match.owner(loader,"android.window.WindowContainerTransaction"),
-                Match.owner(loader,"android.app.IApplicationThread"),
-                Match.owner(loader,"com.android.wm.shell.recents.IRecentsAnimationRunner"));
+            Class<?> app=Match.owner(loader,"android.app.IApplicationThread");
+            Class<?> runner=Match.owner(loader,"com.android.wm.shell.recents.IRecentsAnimationRunner");
+            Method start;
+            try{
+                start=Match.instance(recents,true,"startRecentsTransition",IBinder.class,
+                    PendingIntent.class,Intent.class,Bundle.class,
+                    Match.owner(loader,"android.window.WindowContainerTransaction"),app,runner);
+            }catch(NoSuchMethodException older){
+                // ColorOS 16 omits the transaction. Hook only one exact overload.
+                start=Match.instance(recents,true,"startRecentsTransition",IBinder.class,
+                    PendingIntent.class,Intent.class,Bundle.class,app,runner);
+            }
             module.hook(start).intercept(chain->{
                 if(tasks.active())tasks.recents(SystemClock.uptimeMillis());
                 return chain.proceed();

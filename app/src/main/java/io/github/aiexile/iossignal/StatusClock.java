@@ -89,15 +89,18 @@ final class StatusClock {
             float cy=(clock.getHeight()+clock.getPaddingTop()-clock.getPaddingBottom())*.5f;
             cy=Math.max(h/2,Math.min(clock.getHeight()-h/2,cy));
             observed.pill.set(x-pad,cy-h/2,end+pad,cy+h/2);
-            capsule.draw(canvas,clock,observed.pill);
-            // Tint the digits in an isolated layer. Keep the adjacent badge and the
-            // system's light/dark color state intact, including during transitions.
-            int save=canvas.saveLayer(null,null);
+            int save=canvas.save();
             try{
+                capsule.draw(canvas,clock,observed.pill,x-clock.getPaddingLeft());
+                // Tint the digits separately, inside the same press transform.
+                canvas.saveLayer(null,null);
                 Object result=chain.proceed();
                 canvas.drawRect(x-pad,0,end+pad,clock.getHeight(),digits);
                 return result;
-            }finally{canvas.restoreToCount(save);}
+            }finally{
+                capsule.finishDraw();
+                canvas.restoreToCount(save);
+            }
         });
         canDrawCapsule=true;
     }

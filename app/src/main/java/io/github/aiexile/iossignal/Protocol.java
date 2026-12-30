@@ -121,12 +121,17 @@ final class Protocol {
         static boolean matches(String moved,String slot){
             return moved!=null&&slot!=null&&(slot.equals(moved)||slot.equals(alias(moved)));
         }
-        static int exclude(java.util.Set<String> ignored,String moved){
-            if(moved==null)return 0;
-            String other=alias(moved);
-            return (ignored.add(moved)?1:0)|(other!=null&&ignored.add(other)?2:0);
+        // ColorOS 16 uses ArrayList, 17 uses Set. A nested pass must never
+        // insert a duplicate or take ownership of an existing system entry.
+        private static boolean addSlot(java.util.Collection<String> ignored,String slot){
+            return (ignored instanceof java.util.Set<?>||!ignored.contains(slot))&&ignored.add(slot);
         }
-        static void restore(java.util.Set<String> ignored,String moved,int added){
+        static int exclude(java.util.Collection<String> ignored,String moved){
+            if(moved==null||ignored==null)return 0;
+            String other=alias(moved);
+            return (addSlot(ignored,moved)?1:0)|(other!=null&&addSlot(ignored,other)?2:0);
+        }
+        static void restore(java.util.Collection<String> ignored,String moved,int added){
             if((added&1)!=0)ignored.remove(moved);
             if((added&2)!=0)ignored.remove(alias(moved));
         }

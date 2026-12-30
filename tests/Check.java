@@ -208,6 +208,19 @@ public class Check {
                 throw new AssertionError("location slot vs stale controller request "+request);
         }
         for(String moved:new String[]{null,"location","volume","mute","zen"}){
+            // PLK110 stores a list. Preserve duplicates, ordering and aliases
+            // when updateStates runs inside layout.
+            List<String> saved=List.of("wifi","mute","wifi");
+            List<String> list=new ArrayList<>(saved);
+            int outer=Protocol.ClockSlot.exclude(list,moved);
+            int inner=Protocol.ClockSlot.exclude(list,moved);
+            if(inner!=0||Collections.frequency(list,"mute")!=1
+                    ||moved!=null&&!list.contains(moved)
+                    ||"mute".equals(moved)&&!list.contains("volume"))
+                throw new AssertionError("nested list exclusion "+moved);
+            Protocol.ClockSlot.restore(list,moved,inner);
+            Protocol.ClockSlot.restore(list,moved,outer);
+            if(!list.equals(saved))throw new AssertionError("changed system slot list "+list);
             for(int mask=0;mask<16;mask++){
                 Set<String> ignored=new HashSet<>(Set.of("wifi"));
                 for(int i=0;i<targets.length;i++)if((mask&(1<<i))!=0)ignored.add(targets[i]);
@@ -1260,6 +1273,40 @@ public class Check {
         if(!ColorOs.version("Xiaomi","OTHER","",read).equals("16.0"))throw new AssertionError("legacy port");
         System.out.println("ColorOS ports, OxygenOS, realme UI and unsupported firmware checks passed");
     }
+    // Check the owners as well as the descriptors. A reference from a caller
+    // in another DEX alone does not establish that the ROM ships the owner.
+    private static void slotInterfaces(Survey.Dex dex,Set<String> members){
+        Map<Integer,String> owners=new HashMap<>();
+        for(int i=0;i<dex.u(96);i++){
+            int id=dex.u(dex.classes+32*i);
+            String type=dex.type(id);
+            switch(type){
+                case "Lcom/android/systemui/statusbar/phone/StatusIconContainer;",
+                     "Lcom/android/systemui/statusbar/phone/StatusIconContainer$StatusIconState;",
+                     "Lcom/android/systemui/statusbar/StatusIconDisplayable;",
+                     "Lcom/android/systemui/statusbar/notification/stack/ViewState;",
+                     "Lcom/android/wm/shell/recents/RecentsTransitionHandler;" ->
+                    owners.put(id,type.substring(type.lastIndexOf('/')+1,type.length()-1));
+            }
+        }
+        if(owners.isEmpty())return;
+        for(int table:new int[]{80,88}){
+            for(int i=0;i<dex.u(table);i++){
+                int p=dex.u(table+4)+8*i;
+                String owner=owners.get(dex.h(p));
+                if(owner==null)continue;
+                String name=owner+"."+dex.str(dex.u(p+4));
+                if(table==80)members.add(name+":"+dex.type(dex.h(p+2)));
+                else{
+                    int proto=dex.protos+12*dex.h(p+2),params=dex.u(proto+8);
+                    StringBuilder signature=new StringBuilder(name).append('(');
+                    if(params!=0)for(int j=0;j<dex.u(params);j++)
+                        signature.append(dex.type(dex.h(params+4+2*j)));
+                    members.add(signature.append(')').append(dex.type(dex.u(proto+4))).toString());
+                }
+            }
+        }
+    }
     public static void main(String[] args)throws Exception{
         colorOs();
         networkLayout();
@@ -1376,15 +1423,32 @@ public class Check {
         System.out.println("9 label checks and swipe-up follow-hand damping checks passed");
         if(args.length==0)return;
         Map<String,String> names=new TreeMap<>(); Set<String> models=new TreeSet<>();
+        Set<String> members=new HashSet<>();
         int count=0;
         try(ZipFile z=new ZipFile(args[0])){
             for(ZipEntry e:Collections.list(z.entries())){
                 if(!e.getName().matches("classes[0-9]*\\.dex"))continue;
-                try(InputStream in=z.getInputStream(e)){new Survey.Dex(in.readAllBytes()).index(names,models);count++;}
+                try(InputStream in=z.getInputStream(e)){
+                    Survey.Dex dex=new Survey.Dex(in.readAllBytes());
+                    dex.index(names,models);
+                    slotInterfaces(dex,members);
+                    count++;
+                }
             }
         }
         String text=String.join("\n",names.values());
         boolean images=!text.contains("/OplusStatusBarMobileViewBinder$Os17Binding; extends");
+        for(String signature:List.of(
+                "StatusIconContainer.mIgnoredSlots:Ljava/util/"+(images?"ArrayList;":"Set;"),
+                "StatusIconContainer$StatusIconState.visibleState:I",
+                "StatusIconContainer$StatusIconState.allowIndependentAlphaAnimation:Z",
+                "StatusIconDisplayable.isIconVisible()Z","StatusIconDisplayable.isIconBlocked()Z",
+                "ViewState.setAlpha(F"+(images?"":"Ljava/lang/String;")+")V",
+                "RecentsTransitionHandler.startRecentsTransition(Landroid/app/PendingIntent;Landroid/content/Intent;"+
+                    "Landroid/os/Bundle;"+(images?"":"Landroid/window/WindowContainerTransaction;")+
+                    "Landroid/app/IApplicationThread;Lcom/android/wm/shell/recents/IRecentsAnimationRunner;)Landroid/os/IBinder;"))
+            if(!members.contains(signature))throw new AssertionError(signature);
+        System.out.println("Verified clock exclusions, cloud state and recents ("+(images?5:6)+" parameters)");
         if(!images)compose(text);
         String[][] common={
             {"/shared/system/TaskStackChangeListeners; extends","getInstance()Lcom/android/systemui/shared/system/TaskStackChangeListeners;"},

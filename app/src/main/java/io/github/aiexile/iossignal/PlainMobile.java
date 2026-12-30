@@ -251,12 +251,16 @@ final class PlainMobile {
             largeSeen|=submitted;
         }
     }
-    int features(int stacked){
+    int features(int stacked,boolean colorOs16){
         int supported=0;
         boolean active=false;
         for(WeakReference<Row> ref:rows.values()){
             Row row=ref.get();
-            if(row==null||!row.group.isShown()||row.group.getWidth()==0||row.group.getAlpha()==0)continue;
+            if(row==null)continue;
+            // A masked SIM or a transient cloud animation can hide a valid image layout.
+            if(colorOs16){
+                if(!row.group.isAttachedToWindow()||row.group.getParent()!=row.host)continue;
+            }else if(!row.group.isShown()||row.group.getWidth()==0||row.group.getAlpha()==0)continue;
             active=true;
             if(row.hasType()&&row.hasRoaming())supported|=Match.TEXT;
             if(row.canReserve())supported|=Match.LARGE;

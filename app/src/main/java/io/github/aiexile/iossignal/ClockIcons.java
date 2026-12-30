@@ -381,7 +381,7 @@ final class ClockIcons {
             for(int i=0;i<row.getChildCount();i++){
                 View v=row.getChildAt(i);
                 if(!slot.getDeclaringClass().isInstance(v)||!"location".equals(slot.invoke(v)))continue;
-                Set<String> excluded=ignoredSlots(row);
+                Collection<String> excluded=ignoredSlots(row);
                 return "模型="+visible.invoke(v)+" 状态="+(visibleState==null?"?":visibleState.invoke(v))+
                     " 忽略="+(excluded!=null&&excluded.contains("location"))+" "+geometry(v);
             }
@@ -434,7 +434,7 @@ final class ClockIcons {
         for(Method method:new Method[]{measure,layout,update})module.hook(method).intercept(chain->{
             if(BADGE.paused())return chain.proceed();
             ViewGroup row=(ViewGroup)chain.getThisObject();
-            Set<String> exclusions=null;
+            Collection<String> exclusions=null;
             String key=null;
             int added=0;
             try{
@@ -535,8 +535,8 @@ final class ClockIcons {
         row.post(row::requestLayout);
     }
     @SuppressWarnings("unchecked")
-    private Set<String> ignoredSlots(ViewGroup row)throws IllegalAccessException{
-        return (Set<String>)ignored.get(row);
+    private Collection<String> ignoredSlots(ViewGroup row)throws IllegalAccessException{
+        return (Collection<String>)ignored.get(row);
     }
     // Clone only the small glyph, never the notification, title or icon view.
     private static Bitmap thumbnail(ImageView icon){
@@ -829,7 +829,10 @@ final class ClockIcons {
             // only the badge here caches an empty slot until the next text update.
             if(keyguard||BADGE.paused())return;
             int save=canvas.save();
-            try{drawBadge(canvas,false);}
+            try{
+                clocks.capsule.keepBadgeStill(canvas,clock,getBounds());
+                drawBadge(canvas,false);
+            }
             catch(RuntimeException|LinkageError e){BADGE.error("时钟图标绘制",e);}
             finally{canvas.restoreToCount(save);}
         }

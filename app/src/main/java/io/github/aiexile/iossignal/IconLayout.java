@@ -4,6 +4,7 @@ import android.graphics.Matrix;
 import android.view.*;
 import android.widget.LinearLayout;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.*;
 import java.util.function.BooleanSupplier;
@@ -37,6 +38,57 @@ final class IconLayout {
         catch(ClassNotFoundException legacy){stacked=null;}
     }
     boolean separateSlots(){return mobile!=null&&stacked==null;}
+    // Only ColorOS 16 uses two independent slots. The cloud calculator hides
+    // the native slots before our pre-draw pass moves the merged signal.
+    private CloudSlots cloud;
+    void resolveCloudSlots(ClassLoader cl,Class<?> container)throws ReflectiveOperationException{
+        cloud=new CloudSlots(cl,container);
+    }
+    private static final class CloudSlots {
+        final Method visible,blocked,alpha;
+        final Field state,animate;
+        CloudSlots(ClassLoader cl,Class<?> container)throws ReflectiveOperationException{
+            Class<?> icon=Match.owner(cl,Protocol.SYSTEM+".statusbar.StatusIconDisplayable");
+            visible=icon.getMethod("isIconVisible");
+            blocked=icon.getMethod("isIconBlocked");
+            Class<?> type=Match.owner(cl,container.getName()+"$StatusIconState");
+            state=type.getDeclaredField("visibleState");
+            animate=type.getDeclaredField("allowIndependentAlphaAnimation");
+            if(state.getType()!=int.class||animate.getType()!=boolean.class)
+                throw new NoSuchFieldException("cloud slot state");
+            state.setAccessible(true);
+            animate.setAccessible(true);
+            alpha=Match.instance(type,false,"setAlpha",void.class,float.class);
+        }
+        boolean allowed(ViewGroup host)throws ReflectiveOperationException{
+            return (boolean)visible.invoke(host)&&!(boolean)blocked.invoke(host);
+        }
+    }
+    Object cloudCarrier(ViewGroup container){
+        if(!stackSims||cloud==null||ICONS.paused()||Protection.Feature.PLAIN.paused())return null;
+        WeakReference<Row> ref=rows.get(container);
+        Row row=ref==null?null:ref.get();
+        if(row==null||!row.listening)return null;
+        ViewGroup host=row.pair.carrier(container);
+        if(host==null)return null;
+        try{
+            int tag=host.getResources().getIdentifier("status_bar_view_state_tag","id",Protocol.SYSTEM);
+            Object target=tag==0?null:host.getTag(tag);
+            if(cloud.state.getDeclaringClass().isInstance(target)&&cloud.state.getInt(target)==0
+                    &&cloud.allowed(host))return target;
+        }catch(ReflectiveOperationException|RuntimeException e){ModuleLog.error("读取双卡避让",e);}
+        return null;
+    }
+    void restoreCarrier(Object target){
+        // Only undo a visible -> hidden transition made by this calculator.
+        // SystemUI applies the target itself after calculateIconTranslations.
+        try{
+            if(cloud.state.getInt(target)!=2)return;
+            cloud.alpha.invoke(target,1f);
+            cloud.animate.setBoolean(target,false);
+            cloud.state.setInt(target,0);
+        }catch(ReflectiveOperationException|RuntimeException e){ModuleLog.error("双卡避让",e);}
+    }
     int count(){return rows.size();}
     float labelOffset(ViewGroup container,float density){
         if(ICONS.paused())return 0;
@@ -288,7 +340,8 @@ final class IconLayout {
                     View child=container.getChildAt(i);
                     if(wifi.isInstance(child)&&shown(child)){wlan=child;wifiIndex=i;}
                     if(child instanceof ViewGroup group&&(mobile.isInstance(child)||
-                        stacked!=null&&stacked.isInstance(child)&&"stacked_mobile".equals(slot.invoke(child)))&&shown(child)){
+                        stacked!=null&&stacked.isInstance(child)&&"stacked_mobile".equals(slot.invoke(child)))
+                        &&(shown(child)||stackSims&&cloud!=null&&pair.isSecondary(group)&&cloud.allowed(group))){
                         if(firstSignal<0)firstSignal=i;
                         lastSignal=i;
                         count++;

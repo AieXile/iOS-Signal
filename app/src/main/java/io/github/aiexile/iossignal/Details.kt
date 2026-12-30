@@ -33,8 +33,29 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.text.style.TextAlign
 
-// FlyKit 正式发布后再开启。
-private const val SHOW_FLYKIT_RECOMMENDATION = false
+private const val QQ_GROUP_URL = "https://qun.qq.com/universal-share/share?ac=1" +
+    "&authKey=iurrmxBzuniSX1czgeTldmXIifsAMoJxVKsWovsnG2GEqsuIzXFCypDgyVSzMxmF" +
+    "&busi_data=eyJncm91cENvZGUiOiIxMDE0MzgzNDgyIiwidG9rZW4iOiJpWThjbWtTR2U3Q29pa2NiYUNXS1pSekxjS2doWWdCbm9VaFc3UEFBVUZ2cGkvczQyZDhENjhyTytEdHgvMVozIiwidWluIjoiMTIxOTU3NjQwOCJ9" +
+    "&data=NZm6YiN2E0m457X1rn-Kj_AJhGyy9YDtlrgJWOibYdab-9OgM6iixkufTbFn7m-mod5Ufrg_yo_67R4KIHH4hQ" +
+    "&svctype=4" +
+    "&tempid=h5_group_info"
+
+@Composable
+private fun RecommendedModule(panel: Panel, name: String, description: String, url: String,
+                              icon: Int, background: Color = Color.White, iconScale: Float = 1f) {
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "查看 $name 介绍") {
+        panel.confirm(name, description, "在 GitHub 查看") { panel.openWebLink(url) }
+    }.heightIn(min = 56.dp).padding(horizontal = 17.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val monochrome = colors.monochrome
+        Image(painterResource(icon), contentDescription = null,
+            modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp))
+                .background(if (monochrome) Color.White else background).scale(iconScale),
+            colorFilter = if (monochrome) ColorFilter.tint(Color.Black) else null)
+        Label(name, 15, colors.accent, modifier = Modifier.weight(1f))
+        Symbol(Art.Next, colors.accent, 16.dp)
+    }
+}
 
 internal fun LazyListScope.aboutItems(panel: Panel) {
     item {
@@ -65,25 +86,29 @@ internal fun LazyListScope.aboutItems(panel: Panel) {
                             colors.accent,13.sp,textAlign = TextAlign.End))
                     Symbol(Art.Next,colors.accent,16.dp)
                 }
-                if (SHOW_FLYKIT_RECOMMENDATION) {
-                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "查看 FlyKit 介绍") {
-                        panel.confirm("FlyKit",
-                            "为 ColorOS 适配 Flyme 的小窗手势以及部分小窗扩展功能。",
-                            "在 GitHub 查看") {
-                            panel.openWebLink("https://github.com/Ayanami684/FlyKit")
-                        }
-                    }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Label("推荐模块",14,colors.sub,modifier = Modifier.weight(1f))
-                        Image(painterResource(R.drawable.flykit_mark), contentDescription = null,
-                            modifier = Modifier.size(22.dp).background(Color.White, RoundedCornerShape(6.dp)),
-                            colorFilter = if (monochrome) ColorFilter.tint(Color.Black) else null)
-                        Label("FlyKit",14,colors.accent)
-                        Symbol(Art.Next,colors.accent,16.dp)
-                    }
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button,
+                    onClickLabel = "加入 iOS 27 状态栏模块交流 QQ 群") { panel.openWebLink(QQ_GROUP_URL) }
+                    .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Label("QQ 交流群",14,colors.sub,modifier = Modifier.weight(1f))
+                    Label("加入群聊",14,colors.accent)
+                    Symbol(Art.Next,colors.accent,16.dp)
                 }
                 Action("检测更新",Modifier.fillMaxWidth(),true) { panel.checkRelease(true) }
             }
+        }
+    }
+    item { Section("作者其他模块") }
+    item {
+        GlassCard {
+            RecommendedModule(panel, "FlyKit",
+                "在 ColorOS 上使用 Flyme 风格的小窗手势。从屏幕底角向内斜滑，选择应用即可用小窗打开。",
+                "https://github.com/Ayanami684/FlyKit", R.drawable.flykit_mark)
+            Divider()
+            RecommendedModule(panel, "LiquidGlass",
+                "为微信和 QQ 添加悬浮玻璃底栏，让聊天顶栏和输入栏也呈现液态玻璃效果。微信还支持圆角分组卡片。",
+                "https://github.com/AieXile/WeChat_LiquidGlass", R.drawable.liquidglass_mark,
+                background = Color(0xFF07C160), iconScale = 1.5f)
         }
     }
     item { Section("界面配色") }

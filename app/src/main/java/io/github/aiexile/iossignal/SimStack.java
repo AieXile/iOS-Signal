@@ -5,10 +5,11 @@ import android.content.res.Resources;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.LayerDrawable;
 import android.telephony.SubscriptionManager;
-import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import java.lang.reflect.Method;
+import java.util.Collections;
+import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.function.Supplier;
 
@@ -18,7 +19,9 @@ final class SimStack {
     private final Supplier<ApplicationInfo> module;
     private Resources resources;
     private Method subscription;
-    private final WeakHashMap<ImageView,Integer> levels=new WeakHashMap<>();
+    // Resources may be loaded off the UI thread. An ImageView can be rebound
+    // without IconViewBinder, so the level belongs to the actual drawable.
+    private final Map<Drawable,Integer> levels=Collections.synchronizedMap(new WeakHashMap<>());
     private volatile int dataSim=-1;
 
     SimStack(PlainMobile plain,Supplier<ApplicationInfo> module){
@@ -40,11 +43,14 @@ final class SimStack {
         dataSim=id;
         return true;
     }
+    void remember(Drawable drawable,int level){
+        if(drawable!=null&&level!=-1)levels.put(drawable,level);
+    }
     void bound(ImageView image,int level){
-        levels.put(image,level);
+        remember(image.getDrawable(),level);
         image.invalidate();
     }
-    private Drawable load(View host,int id)throws Exception{
+    private Drawable load(ImageView host,int id)throws Exception{
         if(resources==null){
             var packages=host.getContext().getPackageManager();
             try{resources=packages.getResourcesForApplication(module.get());}
@@ -61,13 +67,24 @@ final class SimStack {
         return right.hasNetwork()&&!left.hasNetwork();
     }
     private static boolean ready(PlainMobile.Row row){
-        return row!=null&&row.group.getVisibility()==View.VISIBLE&&row.signal.getVisibility()==View.VISIBLE
-            &&row.signal.getDrawable()!=null&&row.signal.getWidth()>0;
+        return row!=null&&row.group.isAttachedToWindow()&&row.group.getParent()==row.host
+            &&row.signal.isAttachedToWindow()&&row.signal.getDrawable()!=null;
     }
     final class Pair {
         private PlainMobile.Row primary,secondary;
         private Drawable original,combined;
         private int top,bottom;
+        ViewGroup carrier(ViewGroup container){
+            return primary!=null&&primary.host.getParent()==container&&secondary.host.getParent()==container
+                &&primary.signal.getDrawable()==combined?primary.host:null;
+        }
+        boolean isSecondary(ViewGroup host){
+            return secondary!=null&&host==secondary.host&&host.isAttachedToWindow();
+        }
+        private int level(PlainMobile.Row row){
+            Drawable current=row.signal.getDrawable();
+            return levels.getOrDefault(row==primary&&current==combined?original:current,-1);
+        }
         void clear(){
             if(primary==null)return;
             if(primary.signal.getDrawable()==combined)primary.signal.setImageDrawable(original);
@@ -82,7 +99,7 @@ final class SimStack {
             }
             boolean reverse=dataOnRight(a,b);
             PlainMobile.Row first=reverse?b:a,second=reverse?a:b;
-            int upper=levels.getOrDefault(first.signal,-1),lower=levels.getOrDefault(second.signal,-1);
+            int upper=level(first),lower=level(second);
             // An unknown resource may be a carrier-specific icon. Never hide it.
             if(upper==-1||lower==-1){clear();return null;}
             if(first!=primary||second!=secondary)clear();

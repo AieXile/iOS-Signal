@@ -48,7 +48,7 @@ public final class Main extends XposedModule {
     private int features(){
         int result=Match.features(textHook,getRat!=null,mobileHook&&!mobileMismatch,
             arrowHook,wifiHook&&!wifiMismatch,vpnHook,batteryHook);
-        return plainHook?plain.features(result):result;
+        return plainHook?plain.features(result,colorOs16):result;
     }
     private boolean merging(){return !Protection.Feature.VPN.paused()&&merge&&wifiHook&&vpnHook&&wifiLayout&&!wifiMismatch;}
     private void refreshVpn(){
@@ -818,8 +818,12 @@ public final class Main extends XposedModule {
         Method x=Class.forName(PKG+".statusbar.notification.stack.ViewState",false,cl).getMethod("getXTranslation");
         if(scale.getReturnType()!=boolean.class||x.getReturnType()!=float.class||
                 !List.class.isAssignableFrom(areas.getReturnType()))throw new NoSuchMethodException("cloud geometry");
+        if(colorOs16)try{icons.resolveCloudSlots(cl,row);}
+        catch(ReflectiveOperationException|RuntimeException e){ModuleLog.error("双卡避让接口",e);}
         hook(calculate).intercept(chain->{
+            Object carrier=colorOs16&&chain.getArg(1) instanceof ViewGroup strip?icons.cloudCarrier(strip):null;
             Object result=chain.proceed();
+            if(carrier!=null)icons.restoreCarrier(carrier);
             ViewGroup container=(ViewGroup)chain.getArg(1);
             if(container==null)return result;
             TextView clock=clockIcons.cloudClock(container);
@@ -1468,7 +1472,7 @@ public final class Main extends XposedModule {
             install("内置图标入口",cl,loader->{
                 styleEnabled=prefs.getBoolean("style",true);
                 if(styleEnabled){
-                    StatusStyle candidate=new StatusStyle(this);
+                    StatusStyle candidate=new StatusStyle(this,colorOs16?sims:null);
                     if(context!=null)candidate.prepare(context);
                     else candidate.start();
                     style=candidate;
